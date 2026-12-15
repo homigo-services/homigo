@@ -294,7 +294,7 @@ async function createTestSr(serviceName, area, pincode) {
       mobile,
       area,
       pincode,
-      address_line: "Test Addr",
+      address_line: "House 12, Shree Ganesh Society, Panvel, 410221",
       preferred_language: "en",
       source: "whatsapp",
       status: "active",
@@ -652,6 +652,42 @@ async function run() {
         panvelMatch.res.ok &&
         (panvelMatch.json.workers?.length ?? 0) >= 2,
       `seed=${seedRes.json.ok ? "ok" : "fail"} match=${panvelMatch.json.workers?.length ?? 0}`,
+    );
+  }
+
+  {
+    const seedHomigo = await fetchJson("/api/dev/workers/seed-homigo-booking", { method: "POST" });
+    const palgharMatch = await fetchJson(
+      `/api/dev/workers/match?serviceType=${encodeURIComponent("AC Technician")}&area=${encodeURIComponent("Palghar")}&pincode=${encodeURIComponent("401404")}`,
+    );
+    const offered = palgharMatch.json.workers ?? [];
+    const otherCity = offered.some((w) =>
+      /panvel|mumbai|kothrud/i.test(`${w.area ?? ""} ${w.pincode ?? ""} ${w.name ?? ""}`),
+    );
+    log(
+      "V. Palghar 401404 AC match excludes Panvel/Mumbai/Kothrud",
+      seedHomigo.res.ok &&
+        palgharMatch.res.ok &&
+        offered.length > 0 &&
+        offered.every((w) => String(w.pincode) === "401404" || /palghar/i.test(String(w.area ?? ""))) &&
+        !otherCity,
+      `seed=${seedHomigo.json.ok ? "ok" : seedHomigo.json.error ?? "fail"} offered=${offered.length} ranks=${offered.map((w) => w.rank).join(",")}`,
+    );
+
+    const palgharIds = offered.map((w) => w.id);
+    const { data: otherCityAc } = await sb
+      .from("workers")
+      .select('id, "Full name", area, pincode')
+      .in("area", ["Panvel", "Mumbai", "Kothrud"])
+      .eq("status", "active")
+      .eq("is_verified", true)
+      .eq("is_available", true)
+      .is("deleted_at", null);
+    log(
+      "W. Palghar offer list contains no other-city worker ids",
+      offered.length > 0 &&
+        !(otherCityAc ?? []).some((w) => palgharIds.includes(String(w.id))),
+      `otherCityActive=${otherCityAc?.length ?? 0}`,
     );
   }
 

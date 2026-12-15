@@ -29,6 +29,7 @@ function loadEnv() {
 loadEnv();
 
 const secret = process.env.WORKERS_IMPORT_SECRET;
+const adminSecret = process.env.ADMIN_API_SECRET?.trim();
 
 const tests = [];
 let createdWorkerId = null;
@@ -49,6 +50,13 @@ async function request(path, options = {}) {
     json = { raw: text };
   }
   return { res, json };
+}
+
+function adminHeaders(extra = {}) {
+  return {
+    ...extra,
+    ...(adminSecret ? { "x-admin-secret": adminSecret } : {}),
+  };
 }
 
 async function run() {
@@ -137,7 +145,9 @@ async function run() {
   }
 
   {
-    const { res, json } = await request(`/api/workers/${createdWorkerId}`);
+    const { res, json } = await request(`/api/workers/${createdWorkerId}`, {
+      headers: adminHeaders(),
+    });
     log(
       "GET /api/workers/[id]",
       res.ok && json.worker?.id === createdWorkerId,
@@ -148,7 +158,7 @@ async function run() {
   {
     const { res, json } = await request(`/api/workers/${createdWorkerId}`, {
       method: "PATCH",
-      headers: { "Content-Type": "application/json" },
+      headers: adminHeaders({ "Content-Type": "application/json" }),
       body: JSON.stringify({ action: "approve", note: "Test approval" }),
     });
     log(
@@ -163,7 +173,7 @@ async function run() {
       `/api/workers/${createdWorkerId}/services`,
       {
         method: "PUT",
-        headers: { "Content-Type": "application/json" },
+        headers: adminHeaders({ "Content-Type": "application/json" }),
         body: JSON.stringify({ services: ["Electrician", "Plumber"] }),
       },
     );
@@ -177,7 +187,7 @@ async function run() {
   {
     const { res, json } = await request(`/api/workers/${createdWorkerId}`, {
       method: "PATCH",
-      headers: { "Content-Type": "application/json" },
+      headers: adminHeaders({ "Content-Type": "application/json" }),
       body: JSON.stringify({
         action: "update",
         worker: { area: "Mumbai", note: "Updated via test" },
@@ -189,7 +199,7 @@ async function run() {
   {
     const { res, json } = await request(`/api/workers/${createdWorkerId}`, {
       method: "PATCH",
-      headers: { "Content-Type": "application/json" },
+      headers: adminHeaders({ "Content-Type": "application/json" }),
       body: JSON.stringify({ action: "deactivate" }),
     });
     log(
@@ -202,6 +212,7 @@ async function run() {
   {
     const { res, json } = await request(`/api/workers/${createdWorkerId}`, {
       method: "DELETE",
+      headers: adminHeaders(),
     });
     log("DELETE archive", res.ok, json.message);
   }

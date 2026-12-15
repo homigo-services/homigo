@@ -69,7 +69,7 @@ async function createSr(area = "Panvel", pincode = "410221", serviceType = "Plum
       mobile,
       area,
       pincode,
-      address_line: "Test",
+      address_line: "House 12, Shree Ganesh Society, Panvel, 410221",
       preferred_language: "mr",
       source: "whatsapp",
       status: "active",
@@ -201,6 +201,77 @@ async function runPlatformTests() {
       headers: { Cookie: cookie },
     });
     log("TEST 2: Worker accepts from App", acceptApp.res.ok && acceptApp.json.ok);
+
+    const meOk = await fetchJson("/api/worker/me", { headers: { Cookie: cookie } });
+    log("Worker session remains valid after login", meOk.res.ok && meOk.json.ok);
+
+    const tokenMatch = cookie.match(/homigo_worker_session=([^;]+)/);
+    const rawToken = tokenMatch?.[1] ? decodeURIComponent(tokenMatch[1]) : null;
+    if (rawToken) {
+      const tokenHash = hashToken(rawToken);
+      const stale = new Date(Date.now() - 20 * 60 * 1000).toISOString();
+      await supabase
+        .from("worker_sessions")
+        .update({ last_activity_at: stale, last_seen_at: stale })
+        .eq("token_hash", tokenHash);
+      const idleExpired = await fetchJson("/api/worker/me", { headers: { Cookie: cookie } });
+      log(
+        "Worker idle timeout rejects protected API",
+        idleExpired.res.status === 401 && idleExpired.json.error === "session_expired",
+        `status=${idleExpired.res.status} error=${idleExpired.json.error}`,
+      );
+
+      const otpReq2 = await fetchJson("/api/worker/auth/request-otp", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ mobile: authWorker.mobile_number }),
+      });
+      const verify2 = await fetchJson("/api/worker/auth/verify-otp", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ mobile: authWorker.mobile_number, otp: otpReq2.json.devOtp }),
+      });
+      const cookie2 = verify2.res.headers.get("set-cookie") ?? "";
+      const token2 = cookie2.match(/homigo_worker_session=([^;]+)/)?.[1];
+      if (token2) {
+        const hash2 = hashToken(decodeURIComponent(token2));
+        const ancient = new Date(Date.now() - 9 * 60 * 60 * 1000).toISOString();
+        await supabase
+          .from("worker_sessions")
+          .update({ created_at: ancient, last_activity_at: new Date().toISOString() })
+          .eq("token_hash", hash2);
+        const absExpired = await fetchJson("/api/worker/me", { headers: { Cookie: cookie2 } });
+        log(
+          "Worker absolute timeout rejects protected API",
+          absExpired.res.status === 401 && absExpired.json.error === "session_expired",
+          `status=${absExpired.res.status} error=${absExpired.json.error}`,
+        );
+      }
+
+      const otpReq3 = await fetchJson("/api/worker/auth/request-otp", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ mobile: authWorker.mobile_number }),
+      });
+      const verify3 = await fetchJson("/api/worker/auth/verify-otp", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ mobile: authWorker.mobile_number, otp: otpReq3.json.devOtp }),
+      });
+      const cookie3 = verify3.res.headers.get("set-cookie") ?? "";
+      const adminAsWorker = await fetchJson("/api/customers", { headers: { Cookie: cookie3 } });
+      log(
+        "Worker session is rejected on admin API",
+        adminAsWorker.res.status === 401 || adminAsWorker.res.status === 403,
+        `status=${adminAsWorker.res.status}`,
+      );
+      await fetchJson("/api/worker/auth/logout", {
+        method: "POST",
+        headers: { Cookie: cookie3 },
+      });
+      const afterLogout = await fetchJson("/api/worker/me", { headers: { Cookie: cookie3 } });
+      log("Worker logout invalidates session", afterLogout.res.status === 401);
+    }
 
     const { data: booking } = await supabase
       .from("booking")

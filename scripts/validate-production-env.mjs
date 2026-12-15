@@ -15,10 +15,8 @@ const REQUIRED = [
   "CRON_SECRET",
   "WORKERS_IMPORT_SECRET",
   "ADMIN_API_SECRET",
-  "RAZORPAY_KEY_ID",
-  "RAZORPAY_KEY_SECRET",
-  "RAZORPAY_WEBHOOK_SECRET",
   "SMS_PROVIDER",
+  "SMS_WEBHOOK_SECRET",
 ];
 
 const FORBIDDEN_IN_PROD = [
@@ -36,10 +34,18 @@ const OPTIONAL = [
   "SMS_TWILIO_FROM_NUMBER",
   "SMS_MSG91_AUTH_KEY",
   "SMS_MSG91_SENDER_ID",
-  "SMS_WEBHOOK_SECRET",
   "NEXT_PUBLIC_WORKER_REGISTRATION_FORM_URL",
   "NEXT_PUBLIC_WORKER_STORAGE_BUCKET",
   "NEXT_PUBLIC_WORKER_DOCUMENT_MAX_MB",
+  "SESSION_IDLE_TIMEOUT_MINUTES",
+  "SESSION_ABSOLUTE_TIMEOUT_HOURS",
+  "WHATSAPP_AI_UNDERSTANDING",
+  "WHATSAPP_AI_API_KEY",
+  "OPENAI_API_KEY",
+  "WHATSAPP_AI_BASE_URL",
+  "WHATSAPP_AI_MODEL",
+  "WHATSAPP_AI_TIMEOUT_MS",
+  "WHATSAPP_AI_MIN_CONFIDENCE",
 ];
 
 function isSet(name) {
@@ -56,17 +62,8 @@ function main() {
     (k) => process.env[k] === "true" || process.env[k] === "1",
   );
 
-  if (missing.length) {
-    console.error("MISSING REQUIRED:");
-    for (const k of missing) console.error(`  - ${k}`);
-  }
-
-  if (forbidden.length) {
-    console.error("\nFORBIDDEN IN PRODUCTION (must be false/unset):");
-    for (const k of forbidden) console.error(`  - ${k}=${process.env[k]}`);
-  }
-
   const smsProvider = (process.env.SMS_PROVIDER ?? "").trim().toLowerCase();
+  const smsProviderMock = smsProvider === "mock";
   if (smsProvider === "twilio") {
     for (const k of ["SMS_TWILIO_ACCOUNT_SID", "SMS_TWILIO_AUTH_TOKEN", "SMS_TWILIO_FROM_NUMBER"]) {
       if (!isSet(k)) missing.push(k);
@@ -76,12 +73,31 @@ function main() {
     missing.push("SMS_MSG91_AUTH_KEY");
   }
 
+  const cashOnlyPilot = process.env.HOMIGO_CASH_ONLY_PILOT === "true";
+  if (!cashOnlyPilot) {
+    missing.push("HOMIGO_CASH_ONLY_PILOT");
+  }
+
+  if (missing.length) {
+    console.error("MISSING REQUIRED:");
+    for (const k of missing) console.error(`  - ${k}`);
+  }
+
+  if (forbidden.length) {
+    console.error("\nFORBIDDEN IN PRODUCTION (must be false/unset):");
+    for (const k of forbidden) console.error(`  - ${k}=${process.env[k]}`);
+  }
+  if (smsProviderMock) {
+    console.error("\nFORBIDDEN IN PRODUCTION:");
+    console.error("  - SMS_PROVIDER=mock (would silently skip live SMS)");
+  }
+
   console.log("\nOptional vars present:");
   for (const k of OPTIONAL) {
     if (isSet(k)) console.log(`  ✓ ${k}`);
   }
 
-  const ok = missing.length === 0 && forbidden.length === 0;
+  const ok = missing.length === 0 && forbidden.length === 0 && !smsProviderMock;
   console.log(ok ? "\n✅ Production env validation passed" : "\n❌ Production env validation FAILED");
   if (!isProd) {
     console.log("(Tip: run with NODE_ENV=production to simulate production checks)");

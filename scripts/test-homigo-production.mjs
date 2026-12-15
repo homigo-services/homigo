@@ -76,7 +76,7 @@ async function createIsolatedSr(supabase, serviceType = "Plumber") {
       mobile,
       area: "Panvel",
       pincode: "410221",
-      address_line: "Test",
+      address_line: "House 12, Shree Ganesh Society, Panvel, 410221",
       preferred_language: "en",
       source: "whatsapp",
       status: "active",

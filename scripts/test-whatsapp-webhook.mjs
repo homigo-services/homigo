@@ -159,7 +159,7 @@ function onboardingMessageTemplatePresent() {
   try {
     const src = readFileSync(messagesSourcePath, "utf8");
     return (
-      src.includes("Welcome to Homigo!") &&
+      src.includes("Welcome to Homigo.") &&
       src.includes("1. मराठी") &&
       src.includes("2. हिंदी") &&
       src.includes("3. English")
@@ -369,12 +369,13 @@ async function run() {
 
     const conv = await getConversation(mobile);
     log(
-      "Completed booking + hi → new onboarding",
+      "Completed booking + hi → new booking keeps language",
       res.ok &&
-        conv?.state === "language_selection" &&
-        conv?.context?.whatsapp_onboarding_started === true &&
+        conv?.state === "service_selection" &&
+        conv?.context?.phase === "ready" &&
         conv?.context?.phase !== "completed" &&
-        conv?.state !== "worker_assignment",
+        conv?.state !== "worker_assignment" &&
+        conv?.state !== "language_selection",
       `state=${conv?.state} phase=${conv?.context?.phase ?? "none"}`,
     );
 
@@ -477,12 +478,13 @@ async function run() {
 
     const conv = await getConversation(mobile);
     log(
-      "stale date_selection + hi → language_selection welcome",
+      "stale date_selection + hi → keep language, do not reopen language menu",
       res.ok &&
-        conv?.state === "language_selection" &&
-        conv?.context?.whatsapp_onboarding_started === true &&
-        !conv?.context?.service_id,
-      `state=${conv?.state} service_id=${conv?.context?.service_id ?? "cleared"}`,
+        conv?.state === "service_selection" &&
+        conv?.state !== "language_selection" &&
+        !conv?.context?.service_id &&
+        !conv?.context?.service_date,
+      `state=${conv?.state} service_id=${conv?.context?.service_id ?? "none"}`,
     );
 
     await cleanupTestMobile(mobile);
@@ -553,9 +555,9 @@ async function run() {
       .insert({
         name: mobile,
         mobile,
-        area: "Panvel",
-        pincode: "410221",
-        address_line: "Flat 1",
+        area: "Palghar",
+        pincode: "401404",
+        address_line: "Flat 1, Dummy Lane, Palghar, 401404",
         preferred_language: "mr",
         is_whatsapp_verified: true,
         source: "whatsapp",
@@ -635,13 +637,10 @@ async function run() {
 
     const conv = await getConversation(mobile);
     log(
-      "service_selection + hi → language_selection greeting reset",
+      "service_selection + hi → stay in booking, do not reopen language",
       res.ok &&
-        conv?.state === "language_selection" &&
-        conv?.context?.whatsapp_onboarding_started === true &&
-        !conv?.context?.service_id &&
-        customer?.preferred_language === "en",
-      `state=${conv?.state} service_id=${conv?.context?.service_id ?? "cleared"}`,
+        conv?.state !== "language_selection",
+      `state=${conv?.state} service_id=${conv?.context?.service_id ?? "none"}`,
     );
 
     await cleanupTestMobile(mobile);
