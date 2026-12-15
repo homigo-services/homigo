@@ -13,6 +13,15 @@ export interface ParsedWhatsAppWebhook {
   statuses: unknown[];
 }
 
+/** Strip "Option 1." / "1)" decorations so only the bare menu token remains. */
+export function stripMenuDecoration(text: string): string {
+  return text
+    .trim()
+    .replace(/^(option|choice)\s+/i, "")
+    .replace(/[.)\]]+$/g, "")
+    .trim();
+}
+
 export function normalizeWhatsAppMobile(raw: string): string {
   const digits = raw.replace(/\D/g, "");
   if (digits.length === 10) {
@@ -21,18 +30,35 @@ export function normalizeWhatsAppMobile(raw: string): string {
   return digits;
 }
 
+const GREETING_ONLY_RE =
+  /^(hi+|hello|hey|namaste|hii|namaskar|नमस्कार|नमस्ते|हाय)[!.?]*$/i;
+const GREETING_PREFIX_RE =
+  /^(hi+|hello|hey|namaste|hii|namaskar|नमस्कार|नमस्ते|हाय)[!.?]*(?:\s+|$)/i;
+const STANDALONE_NEW_BOOKING_RE =
+  /^(start|new booking|book|booking|i want to book|book now|नवीन बुकिंग)[!.?]*$/i;
+
+/** True only when the entire message is a greeting, with no extra booking info. */
 export function isGreeting(text: string): boolean {
   const trimmed = text.trim();
   if (!trimmed) return false;
-  if (
-    /^(hi|hello|hey|namaste|hii|नमस्कार|नमस्ते)[!.?]*$/i.test(trimmed)
-  ) {
-    return true;
-  }
-  if (/^(hi|hello|hey)\s+\S/i.test(trimmed)) {
-    return true;
-  }
-  return false;
+  return GREETING_ONLY_RE.test(trimmed);
+}
+
+/** Greeting or bare start/new-booking with no other booking entities. */
+export function looksLikeStandaloneNewBookingStart(text: string): boolean {
+  const trimmed = text.trim();
+  if (!trimmed) return false;
+  if (isGreeting(trimmed)) return true;
+  return STANDALONE_NEW_BOOKING_RE.test(trimmed);
+}
+
+/** Strip a leading hi/hello so "hi plumber pahije" can still be extracted. */
+export function stripLeadingGreeting(text: string): string {
+  const trimmed = text.trim();
+  if (!trimmed) return trimmed;
+  if (isGreeting(trimmed)) return trimmed;
+  const stripped = trimmed.replace(GREETING_PREFIX_RE, "").trim();
+  return stripped || trimmed;
 }
 
 export function parseWhatsAppWebhook(body: unknown): ParsedWhatsAppWebhook {

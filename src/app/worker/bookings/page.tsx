@@ -30,7 +30,7 @@ export default function WorkerBookingsPage() {
   const load = useCallback(async () => {
     const res = await fetch("/api/worker/bookings", { credentials: "include" });
     if (res.status === 401) {
-      window.location.href = "/worker/login";
+      window.location.href = "/worker/login?expired=1";
       return;
     }
     const data = (await res.json()) as { ok?: boolean; bookings?: Booking[] };

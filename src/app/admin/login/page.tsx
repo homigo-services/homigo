@@ -1,7 +1,8 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { SESSION_EXPIRED_MESSAGE } from "@/lib/auth/session-config";
 import { supabase } from "@/lib/supabase";
 
 export default function AdminLoginPage() {
@@ -10,6 +11,13 @@ export default function AdminLoginPage() {
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("expired") === "1") {
+      setError(SESSION_EXPIRED_MESSAGE);
+    }
+  }, []);
 
   async function handleLogin(e: React.FormEvent) {
     e.preventDefault();
@@ -21,10 +29,26 @@ export default function AdminLoginPage() {
       password,
     });
 
+    if (signInError) {
+      setLoading(false);
+      setError(signInError.message || "Invalid email or password");
+      return;
+    }
+
+    const sessionRes = await fetch("/api/admin/auth/session", {
+      method: "POST",
+      credentials: "include",
+    });
+    const sessionData = (await sessionRes.json().catch(() => ({}))) as {
+      ok?: boolean;
+      message?: string;
+    };
+
     setLoading(false);
 
-    if (signInError) {
-      setError(signInError.message || "Invalid email or password");
+    if (!sessionRes.ok || !sessionData.ok) {
+      await supabase.auth.signOut();
+      setError(sessionData.message || "Unable to start an admin session. Please try again.");
       return;
     }
 

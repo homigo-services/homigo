@@ -97,7 +97,35 @@ export function resolveServiceFromMenu(
   text: string,
   menu: ServiceMenuEntry[],
 ): ServiceMenuEntry | null {
-  const n = Number.parseInt(text.trim(), 10);
-  if (!Number.isFinite(n) || n < 1) return null;
-  return menu.find((entry) => entry.index === n) ?? null;
+  const trimmed = text.trim();
+  const n = Number.parseInt(trimmed, 10);
+  if (Number.isFinite(n) && n >= 1 && /^\d{1,2}$/.test(trimmed)) {
+    const byIndex = menu.find((entry) => entry.index === n);
+    if (byIndex) return byIndex;
+  }
+
+  const lower = trimmed.toLowerCase();
+  const byName = menu.find((entry) => entry.name.toLowerCase() === lower);
+  if (byName) return byName;
+
+  const contained = menu.find((entry) => lower.includes(entry.name.toLowerCase()));
+  if (contained) return contained;
+
+  const aliases: Array<{ name: string; pattern: RegExp }> = [
+    { name: "AC Technician", pattern: /\b(ac\s*technician|ac\s*repair|\bac\b|एसी)\b/i },
+    { name: "Electrician", pattern: /\b(electrician|electric|इलेक्ट्रीशियन)\b/i },
+    { name: "Plumber", pattern: /\b(plumber|plumbing|प्लंबर)\b/i },
+    { name: "Carpenter", pattern: /\b(carpenter|सुतार|कारपेंटर)\b/i },
+    { name: "Motor Technician", pattern: /\b(motor\s*technician|\bmotor\b|मोटर)\b/i },
+  ];
+  for (const alias of aliases) {
+    if (alias.pattern.test(trimmed)) {
+      const match = menu.find(
+        (entry) => entry.name.toLowerCase() === alias.name.toLowerCase(),
+      );
+      if (match) return match;
+    }
+  }
+
+  return null;
 }

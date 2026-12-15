@@ -1,6 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { CustomerPreferredLanguage } from "@/lib/customers/types";
 import type { PaymentMode } from "@/lib/bookings/types";
+import { isCashOnlyPilotEnabled } from "@/lib/env/runtime";
 import { sendWhatsAppText } from "./client";
 import { type ConversationContext, updateConversation } from "./conversation";
 import type { WhatsappConversation } from "./types";
@@ -18,6 +19,26 @@ function bookingRefFromId(bookingId: string): string {
 }
 
 export function paymentModeMenu(lang: CustomerPreferredLanguage): string {
+  if (isCashOnlyPilotEnabled()) {
+    const cashOnly = {
+      en: `Please choose your payment mode:
+
+1. Cash
+
+Reply with 1.`,
+      mr: `कृपया payment mode निवडा:
+
+1. Cash
+
+1 पाठवा.`,
+      hi: `कृपया payment mode चुनें:
+
+1. Cash
+
+1 भेजें.`,
+    };
+    return cashOnly[lang];
+  }
   const templates = {
     en: `Please choose your payment mode:
 
@@ -42,11 +63,17 @@ Reply with 1 or 2.`,
 }
 
 export function invalidPaymentModeReply(lang: CustomerPreferredLanguage): string {
-  const templates = {
-    en: "Invalid choice. Please reply with 1 for Cash or 2 for UPI.",
-    mr: "चुकीची निवड. Cash साठी 1 किंवा UPI साठी 2 पाठवा.",
-    hi: "गलत choice. Cash के लिए 1 या UPI के लिए 2 भेजें.",
-  };
+  const templates = isCashOnlyPilotEnabled()
+    ? {
+        en: "Invalid choice. Please reply with 1 for Cash.",
+        mr: "चुकीची निवड. Cash साठी 1 पाठवा.",
+        hi: "गलत choice. Cash के लिए 1 भेजें.",
+      }
+    : {
+        en: "Invalid choice. Please reply with 1 for Cash or 2 for UPI.",
+        mr: "चुकीची निवड. Cash साठी 1 किंवा UPI साठी 2 पाठवा.",
+        hi: "गलत choice. Cash के लिए 1 या UPI के लिए 2 भेजें.",
+      };
   return `${templates[lang]}\n\n${paymentModeMenu(lang)}`;
 }
 
@@ -104,10 +131,28 @@ Payment status: Pending`,
   return templates[lang];
 }
 
+const PAYMENT_METHOD_QUESTION_RE =
+  /\b(kasa|kaise|how|shakto|possible|can i|can we|कसे|कैसे)\b|\?/;
+const CASH_METHOD_RE =
+  /\b(cash|rokda|rokad|रोख|नकद)\b|\bcash\s+ne\s+(dein|do|dya|dyaa|dena|doon)\b/i;
+const UPI_METHOD_RE =
+  /\b(upi|gpay|g-pay|google\s*pay|phonepe|phone\s*pe|paytm|bhim)\b|\bpay\s+online\b|\bonline\s+(payment|pay|karaych)/i;
+
+/** Explicit cash/UPI choice only. Questions return null. Never marks payment paid. */
 export function parsePaymentModeSelection(text: string): StoredPaymentMode | null {
-  const t = text.trim().toLowerCase();
+  const t = text.trim().toLowerCase().replace(/[.)\]]+$/g, "");
+  if (!t) return null;
   if (t === "1" || t === "cash") return "cash";
-  if (t === "2" || t === "upi") return "upi";
+  if (!isCashOnlyPilotEnabled() && (t === "2" || t === "upi")) return "upi";
+  if (PAYMENT_METHOD_QUESTION_RE.test(t)) return null;
+  const cash = CASH_METHOD_RE.test(t);
+  const upi = UPI_METHOD_RE.test(t);
+  if (isCashOnlyPilotEnabled()) {
+    if (upi) return null;
+    return cash ? "cash" : null;
+  }
+  if (cash && !upi) return "cash";
+  if (upi && !cash) return "upi";
   return null;
 }
 
@@ -222,6 +267,10 @@ export async function handlePaymentModeInbound(
   }
 
   const selected = parsePaymentModeSelection(text);
+  if (selected === "upi" && isCashOnlyPilotEnabled()) {
+    const send = await sendWhatsAppText(customerMobile, invalidPaymentModeReply(lang));
+    return { handled: true, replied: send.ok };
+  }
 
   if (!selected) {
     const body = text.trim().length > 0 ? invalidPaymentModeReply(lang) : paymentModeMenu(lang);

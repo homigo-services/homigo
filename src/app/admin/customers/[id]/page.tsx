@@ -55,7 +55,7 @@ export default function CustomerDetailPage() {
     setLoading(true);
     setError(null);
     try {
-      const res = await fetch(`/api/customers/${id}`);
+      const res = await fetch(`/api/customers/${id}`, { cache: "no-store" });
       const json = (await res.json()) as {
         success: boolean;
         message?: string;
@@ -352,6 +352,7 @@ export default function CustomerDetailPage() {
                 <tr className="text-left text-slate-500">
                   <th className="py-2">ID</th>
                   <th className="py-2">Service</th>
+                  <th className="py-2">Area / Pin</th>
                   <th className="py-2">Date</th>
                   <th className="py-2">Status</th>
                   <th className="py-2">Amount</th>
@@ -369,6 +370,9 @@ export default function CustomerDetailPage() {
                       </Link>
                     </td>
                     <td className="py-2">{b.service_type}</td>
+                    <td className="py-2">
+                      {b.area || "Not recorded"} {b.pincode || ""}
+                    </td>
                     <td className="py-2">{formatDate(b.service_date)}</td>
                     <td className="py-2">{formatBookingStatus(b.booking_status)}</td>
                     <td className="py-2">{formatCurrency(b.final_amount)}</td>
@@ -392,6 +396,7 @@ export default function CustomerDetailPage() {
               <thead>
                 <tr className="text-left text-slate-500">
                   <th className="py-2">Service</th>
+                  <th className="py-2">Area / Pin</th>
                   <th className="py-2">Date</th>
                   <th className="py-2">Slot</th>
                   <th className="py-2">Status</th>
@@ -408,6 +413,9 @@ export default function CustomerDetailPage() {
                       >
                         {sr.service_type}
                       </Link>
+                    </td>
+                    <td className="py-2">
+                      {sr.area || "Not recorded"} {sr.pincode || ""}
                     </td>
                     <td className="py-2">{formatDate(sr.service_date)}</td>
                     <td className="py-2">{sr.preferred_time_slot}</td>

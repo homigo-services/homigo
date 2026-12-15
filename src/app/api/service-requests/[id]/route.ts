@@ -9,15 +9,17 @@ import {
 } from "@/lib/service-requests/queries";
 import type { ServiceRequestStatus } from "@/lib/service-requests/types";
 import {
-  unauthorizedAdminResponse,
-  verifyAdminApiRequest,
+  requireAdminApiAccess,
 } from "@/lib/workers/api-auth";
 
 interface RouteContext {
   params: Promise<{ id: string }>;
 }
 
-export async function GET(_request: Request, context: RouteContext) {
+export async function GET(request: Request, context: RouteContext) {
+  const denied = await requireAdminApiAccess(request);
+  if (denied) return denied;
+
   try {
     const { id } = await context.params;
     const supabase = createSupabaseServerClient();
@@ -44,9 +46,8 @@ export async function GET(_request: Request, context: RouteContext) {
 }
 
 export async function PATCH(request: Request, context: RouteContext) {
-  if (!verifyAdminApiRequest(request)) {
-    return unauthorizedAdminResponse();
-  }
+  const denied = await requireAdminApiAccess(request);
+  if (denied) return denied;
 
   try {
     const { id } = await context.params;

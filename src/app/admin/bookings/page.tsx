@@ -8,6 +8,7 @@ import {
   formatBookingStatus,
   formatCurrency,
   formatDate,
+  formatDateTime,
   formatPaymentStatus,
   paymentStatusBadgeClass,
   shortBookingId,
@@ -25,7 +26,7 @@ export default function BookingsPage() {
     setLoading(true);
     setError(null);
     try {
-      const res = await fetch("/api/bookings");
+      const res = await fetch("/api/bookings", { cache: "no-store" });
       const json = (await res.json()) as {
         success: boolean;
         message?: string;
@@ -60,7 +61,9 @@ export default function BookingsPage() {
         b.id.toLowerCase().includes(q) ||
         b.customer_name.toLowerCase().includes(q) ||
         b.customer_mobile.includes(q) ||
-        b.service_type.toLowerCase().includes(q);
+        b.service_type.toLowerCase().includes(q) ||
+        b.area.toLowerCase().includes(q) ||
+        b.pincode.includes(q);
       return matchesStatus && matchesPayment && matchesSearch;
     });
   }, [bookings, search, statusFilter, paymentFilter]);
@@ -164,12 +167,15 @@ export default function BookingsPage() {
                   <th className="px-4 py-3">Booking ID</th>
                   <th className="px-4 py-3">Customer</th>
                   <th className="px-4 py-3">Service</th>
+                  <th className="px-4 py-3">Area / Pin</th>
+                  <th className="px-4 py-3">Address</th>
                   <th className="px-4 py-3">Worker</th>
                   <th className="px-4 py-3">Date</th>
                   <th className="px-4 py-3">Slot</th>
                   <th className="px-4 py-3">Amount</th>
                   <th className="px-4 py-3">Payment</th>
                   <th className="px-4 py-3">Status</th>
+                  <th className="px-4 py-3">Created</th>
                   <th className="px-4 py-3 text-center">Action</th>
                 </tr>
               </thead>
@@ -188,6 +194,15 @@ export default function BookingsPage() {
                       </p>
                     </td>
                     <td className="px-4 py-5">{booking.service_type}</td>
+                    <td className="px-4 py-5">
+                      <p>{booking.area || "—"}</p>
+                      <p className="text-xs text-slate-500">
+                        {booking.pincode || "—"}
+                      </p>
+                    </td>
+                    <td className="max-w-48 truncate px-4 py-5" title={booking.address}>
+                      {booking.address || "—"}
+                    </td>
                     <td className="px-4 py-5">{booking.worker_name}</td>
                     <td className="px-4 py-5">
                       {formatDate(booking.service_date)}
@@ -204,6 +219,9 @@ export default function BookingsPage() {
                       >
                         {formatPaymentStatus(booking.payment_status)}
                       </span>
+                      <p className="mt-1 text-xs text-slate-500">
+                        {booking.Payment_mode ?? "—"}
+                      </p>
                     </td>
                     <td className="px-4 py-5">
                       <span
@@ -211,6 +229,9 @@ export default function BookingsPage() {
                       >
                         {formatBookingStatus(booking.booking_status)}
                       </span>
+                    </td>
+                    <td className="px-4 py-5 text-xs text-slate-600">
+                      {formatDateTime(booking.created_at)}
                     </td>
                     <td className="px-4 py-5 text-center">
                       <Link
@@ -224,6 +245,36 @@ export default function BookingsPage() {
                 ))}
               </tbody>
             </table>
+          </div>
+        )}
+        {!loading && filtered.length > 0 && (
+          <div className="mt-6 space-y-4 lg:hidden">
+            {filtered.map((booking) => (
+              <div key={booking.id} className="rounded-xl border bg-slate-50 p-4 text-sm">
+                <p className="font-semibold">{shortBookingId(booking.id)}</p>
+                <p className="mt-1">{booking.customer_name} · {booking.customer_mobile}</p>
+                <p className="mt-1">{booking.service_type}</p>
+                <p className="mt-1 text-slate-600">
+                  {booking.area || "—"} {booking.pincode || ""}
+                </p>
+                <p className="mt-1 truncate text-slate-600">{booking.address || "—"}</p>
+                <p className="mt-1">
+                  {formatDate(booking.service_date)} · {booking.service_time_slot ?? "—"}
+                </p>
+                <p className="mt-1">
+                  {formatCurrency(booking.final_amount)} · {booking.Payment_mode ?? "—"}
+                </p>
+                <p className="mt-1 text-xs text-slate-500">
+                  Created {formatDateTime(booking.created_at)}
+                </p>
+                <Link
+                  href={`/admin/bookings/${booking.id}`}
+                  className="mt-3 inline-block rounded-lg bg-blue-900 px-4 py-2 text-white"
+                >
+                  View Details
+                </Link>
+              </div>
+            ))}
           </div>
         )}
       </div>

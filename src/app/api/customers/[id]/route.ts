@@ -10,15 +10,17 @@ import type { CustomerUpdateInput } from "@/lib/customers/queries";
 import { listBookingsByCustomerId } from "@/lib/bookings/queries";
 import { listServiceRequests } from "@/lib/service-requests/queries";
 import {
-  unauthorizedAdminResponse,
-  verifyAdminApiRequest,
+  requireAdminApiAccess,
 } from "@/lib/workers/api-auth";
 
 interface RouteContext {
   params: Promise<{ id: string }>;
 }
 
-export async function GET(_request: Request, context: RouteContext) {
+export async function GET(request: Request, context: RouteContext) {
+  const denied = await requireAdminApiAccess(request);
+  if (denied) return denied;
+
   try {
     const { id } = await context.params;
     const supabase = createSupabaseServerClient();
@@ -60,9 +62,8 @@ export async function GET(_request: Request, context: RouteContext) {
 }
 
 export async function PATCH(request: Request, context: RouteContext) {
-  if (!verifyAdminApiRequest(request)) {
-    return unauthorizedAdminResponse();
-  }
+  const denied = await requireAdminApiAccess(request);
+  if (denied) return denied;
 
   try {
     const { id } = await context.params;

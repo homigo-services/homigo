@@ -7,11 +7,13 @@ import {
 } from "@/lib/service-requests/queries";
 import type { ServiceRequestCreateInput } from "@/lib/service-requests/queries";
 import {
-  unauthorizedAdminResponse,
-  verifyAdminApiRequest,
+  requireAdminApiAccess,
 } from "@/lib/workers/api-auth";
 
 export async function GET(request: Request) {
+  const denied = await requireAdminApiAccess(request);
+  if (denied) return denied;
+
   try {
     const { searchParams } = new URL(request.url);
     const status = searchParams.get("status") ?? undefined;
@@ -47,9 +49,8 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
-  if (!verifyAdminApiRequest(request)) {
-    return unauthorizedAdminResponse();
-  }
+  const denied = await requireAdminApiAccess(request);
+  if (denied) return denied;
 
   try {
     const body = (await request.json()) as ServiceRequestCreateInput;

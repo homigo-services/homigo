@@ -63,9 +63,6 @@ export default function RecordPaymentPage() {
                 <select className="w-full rounded-xl border border-slate-300 px-4 py-3">
   
                   <option>Cash</option>
-                  <option>UPI</option>
-                  <option>Card</option>
-                  <option>Net Banking</option>
   
                 </select>
   
@@ -84,7 +81,6 @@ export default function RecordPaymentPage() {
                   <option>Completed</option>
                   <option>Pending</option>
                   <option>Failed</option>
-                  <option>Refunded</option>
   
                 </select>
   

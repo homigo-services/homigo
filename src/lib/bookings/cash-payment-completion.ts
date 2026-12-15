@@ -1,7 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
-import type { CustomerPreferredLanguage } from "@/lib/customers/types";
+import { resolveCustomerNotificationLang } from "@/lib/customers/language";
+import { notifyCustomerWhatsAppAndSms } from "@/lib/customers/notify";
 import { getConversationByMobile, updateConversation } from "@/lib/whatsapp/conversation";
-import { sendWhatsAppText } from "@/lib/whatsapp/client";
 import { cashPaymentCompletedMessage } from "@/lib/whatsapp/completion-messages";
 
 export type ConfirmCashPaymentError =
@@ -11,6 +11,7 @@ export type ConfirmCashPaymentError =
   | "payment_not_pending"
   | "otp_not_verified"
   | "already_completed"
+  | "booking_ineligible"
   | "update_failed"
   | "customer_not_found";
 
@@ -67,6 +68,21 @@ async function loadBooking(
   return data as BookingCashRow;
 }
 
+async function syncServiceRequestCompleted(
+  supabase: SupabaseClient,
+  serviceRequestId: string | null | undefined,
+): Promise<void> {
+  if (!serviceRequestId) return;
+  const { error } = await supabase
+    .from("service-request")
+    .update({ status: "completed" })
+    .eq("id", serviceRequestId)
+    .neq("status", "completed");
+  if (error) {
+    console.error("[cash-completion] service-request update failed:", error.message);
+  }
+}
+
 async function notifyCustomerCashCompleted(
   supabase: SupabaseClient,
   input: {
@@ -78,19 +94,13 @@ async function notifyCustomerCashCompleted(
 ): Promise<boolean> {
   const { data: customer } = await supabase
     .from("customers")
-    .select("mobile, preferred_language")
+    .select("id, mobile, preferred_language")
     .eq("id", input.booking.customer_id)
     .maybeSingle();
 
   if (!customer?.mobile) return false;
 
-  const lang =
-    customer.preferred_language === "en" ||
-    customer.preferred_language === "mr" ||
-    customer.preferred_language === "hi"
-      ? customer.preferred_language
-      : "mr";
-
+  const lang = resolveCustomerNotificationLang(customer.preferred_language);
   const conv = await getConversationByMobile(supabase, String(customer.mobile));
   const ctx = (conv.data?.context as Record<string, unknown> | undefined) ?? {};
 
@@ -105,7 +115,15 @@ async function notifyCustomerCashCompleted(
     workerName: input.workerName,
   });
 
-  const send = await sendWhatsAppText(String(customer.mobile), body);
+  const sent = await notifyCustomerWhatsAppAndSms(supabase, {
+    bookingId: input.booking.id,
+    customerId: customer.id,
+    workerId: input.booking.worker_id,
+    customerMobile: String(customer.mobile),
+    notificationType: "customer_payment_success",
+    whatsappBody: body,
+    smsBody: body,
+  });
   const now = new Date().toISOString();
 
   if (conv.data) {
@@ -128,7 +146,7 @@ async function notifyCustomerCashCompleted(
     });
   }
 
-  return send.ok;
+  return sent.whatsapp.notified || sent.sms.notified || sent.whatsapp.mocked || sent.sms.mocked;
 }
 
 /** Worker confirms cash received — idempotent, conditional update for concurrency safety. */
@@ -147,6 +165,7 @@ export async function confirmCashPayment(
   }
 
   if (isCashCompleted(booking)) {
+    await syncServiceRequestCompleted(supabase, booking.sevice_request_id);
     return {
       ok: true,
       alreadyCompleted: true,
@@ -157,6 +176,11 @@ export async function confirmCashPayment(
       serviceRequestId: String(booking.sevice_request_id),
       messageSent: false,
     };
+  }
+
+  const bookingStatus = String(booking.booking_status ?? "").toLowerCase();
+  if (bookingStatus === "cancelled" || bookingStatus === "canceled") {
+    return { ok: false, error: "booking_ineligible" };
   }
 
   if (String(booking.Payment_mode ?? "").toLowerCase() !== "cash") {
@@ -186,6 +210,7 @@ export async function confirmCashPayment(
     .eq("Payment_mode", "cash")
     .eq("payment_status", "pending")
     .eq("otp_verified", true)
+    .neq("booking_status", "cancelled")
     .select(
       "id, worker_id, customer_id, sevice_request_id, payment_status, payment_received_at, booking_status, final_amount",
     )
@@ -198,6 +223,7 @@ export async function confirmCashPayment(
   if (!updated) {
     const refreshed = await loadBooking(supabase, input.bookingId);
     if (refreshed && isCashCompleted(refreshed)) {
+      await syncServiceRequestCompleted(supabase, refreshed.sevice_request_id);
       return {
         ok: true,
         alreadyCompleted: true,
@@ -212,15 +238,7 @@ export async function confirmCashPayment(
     return { ok: false, error: "update_failed" };
   }
 
-  const { error: srError } = await supabase
-    .from("service-request")
-    .update({ status: "completed" })
-    .eq("id", updated.sevice_request_id)
-    .neq("status", "completed");
-
-  if (srError) {
-    console.error("[cash-completion] service-request update failed:", srError.message);
-  }
+  await syncServiceRequestCompleted(supabase, updated.sevice_request_id);
 
   const { data: sr } = await supabase
     .from("service-request")

@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { secretsEqual } from "@/lib/auth/secret-compare";
 import { processSmsInboundAction } from "@/lib/sms/inbound";
 
 function verifySmsWebhook(request: Request): boolean {
@@ -10,7 +11,9 @@ function verifySmsWebhook(request: Request): boolean {
   const authHeader = request.headers.get("authorization") ?? "";
   const bearer = authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
   const custom = request.headers.get("x-homigo-sms-secret") ?? "";
-  return bearer === secret || custom === secret;
+  const bearerOk = bearer.length > 0 && secretsEqual(bearer, secret);
+  const customOk = custom.length > 0 && secretsEqual(custom, secret);
+  return bearerOk || customOk;
 }
 
 /** Generic SMS inbound webhook — supports Twilio-style form posts and JSON. */

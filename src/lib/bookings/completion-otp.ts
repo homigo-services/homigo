@@ -22,6 +22,7 @@ export type VerifyCompletionOtpError =
   | "expired"
   | "too_many_attempts"
   | "invalid_otp"
+  | "invalid_booking_state"
   | "update_failed";
 
 export function generateCompletionOtp(): string {
@@ -182,7 +183,7 @@ export async function verifyCompletionOtp(
   const { data: booking, error } = await supabase
     .from("booking")
     .select(
-      "id, worker_id, customer_id, completion_otp_hash, otp_expires_at, otp_attempts, otp_verified",
+      "id, worker_id, customer_id, booking_status, completion_otp_hash, otp_expires_at, otp_attempts, otp_verified",
     )
     .eq("id", input.bookingId)
     .maybeSingle();
@@ -197,6 +198,11 @@ export async function verifyCompletionOtp(
 
   if (String(booking.worker_id) !== String(input.workerId)) {
     return { ok: false, error: "worker_mismatch" };
+  }
+
+  const status = String(booking.booking_status ?? "").toLowerCase();
+  if (status === "cancelled" || status === "canceled") {
+    return { ok: false, error: "invalid_booking_state" };
   }
 
   if (booking.otp_verified) {

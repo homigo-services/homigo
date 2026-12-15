@@ -31,6 +31,7 @@ export function AdminHeader({ onMenuClick }: AdminHeaderProps) {
 
   async function handleLogout() {
     setProfileOpen(false);
+    await fetch("/api/admin/auth/logout", { method: "POST", credentials: "include" });
     await supabase.auth.signOut();
     router.replace("/admin/login");
     router.refresh();

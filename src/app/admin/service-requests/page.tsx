@@ -21,7 +21,7 @@ export default function ServiceRequestsPage() {
     setLoading(true);
     setError(null);
     try {
-      const res = await fetch("/api/service-requests");
+      const res = await fetch("/api/service-requests", { cache: "no-store" });
       const json = (await res.json()) as {
         success: boolean;
         message?: string;

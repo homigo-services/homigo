@@ -19,7 +19,12 @@ export const HOMIGO_TEST_AREA = "Panvel";
 export const HOMIGO_TEST_PINCODE = "410221";
 export const HOMIGO_TEST_SLOT = "20:00-22:00";
 
+/** LOCAL/DEV Palghar-city workers for current Homigo service-area matching. */
+export const HOMIGO_PALGHAR_TEST_AREA = "Palghar";
+export const HOMIGO_PALGHAR_TEST_PINCODE = "401404";
+
 const SEED_NOTE = "Homigo WhatsApp booking test seed — safe to delete";
+const PALGHAR_SEED_NOTE = "LOCAL/DEV Palghar-city test worker — not production data";
 
 /** Rate card: base + lead = ₹1000 customer-facing amount. */
 const RATE_CARD_BASE = 950;
@@ -69,6 +74,37 @@ function workerSpecs(): HomigoSeedWorkerSpec[] {
 }
 
 export const HOMIGO_BOOKING_SEED_WORKERS = workerSpecs();
+
+function palgharWorkerSpecs(): HomigoSeedWorkerSpec[] {
+  const specs: HomigoSeedWorkerSpec[] = [];
+  let mobileSuffix = 80;
+
+  for (const serviceName of HOMIGO_BOOKING_SERVICE_NAMES) {
+    const prefix = SERVICE_CODE_PREFIX[serviceName];
+    const count = serviceName === "AC Technician" ? 2 : 1;
+    for (let n = 1; n <= count; n += 1) {
+      const num = String(n).padStart(2, "0");
+      specs.push({
+        key: `PALGHAR-${prefix}-${num}`,
+        serviceName,
+        fullName: `Dev Palghar ${serviceName} ${num}`,
+        mobile: `9198765430${String(mobileSuffix).padStart(2, "0")}`,
+        workerCode: `HW-TEST-PALGHAR-${prefix}-${num}`,
+      });
+      mobileSuffix += 1;
+    }
+  }
+
+  return specs;
+}
+
+export const HOMIGO_PALGHAR_SEED_WORKERS = palgharWorkerSpecs();
+
+interface SeedGeo {
+  area: string;
+  pincode: string;
+  note: string;
+}
 
 async function ensureServiceRow(
   supabase: SupabaseClient,
@@ -136,16 +172,16 @@ async function ensureRateCard(
   return { id: data.id, created: true };
 }
 
-function buildSeedImportInput(spec: HomigoSeedWorkerSpec): ImportWorkerInput {
+function buildSeedImportInput(spec: HomigoSeedWorkerSpec, geo: SeedGeo): ImportWorkerInput {
   return {
     fullName: spec.fullName,
     mobile: spec.mobile,
     gender: "Male",
     qualifications: ["ITI"],
     preferredTimings: [HOMIGO_TEST_SLOT, "18:00-20:00"],
-    area: HOMIGO_TEST_AREA,
-    pincode: HOMIGO_TEST_PINCODE,
-    address: `${spec.fullName}, ${HOMIGO_TEST_AREA} Dev Seed`,
+    area: geo.area,
+    pincode: geo.pincode,
+    address: `${spec.fullName}, ${geo.area} ${geo.note}`,
     services: [spec.serviceName],
     experienceYears: 5,
   };
@@ -186,6 +222,7 @@ async function ensureSeedWorker(
   supabase: SupabaseClient,
   spec: HomigoSeedWorkerSpec,
   serviceId: string,
+  geo: SeedGeo,
 ): Promise<{ id: string; workerCode: string; created: boolean }> {
   const { data: existing } = await supabase
     .from("workers")
@@ -198,9 +235,10 @@ async function ensureSeedWorker(
   let created = false;
 
   if (!workerId) {
-    const input = buildSeedImportInput(spec);
+    const input = buildSeedImportInput(spec, geo);
     const fields = buildWorkerInsertFields(input);
     fields.worker_code = spec.workerCode;
+    fields.note = geo.note;
 
     const imported = await importWorkerWithServices(
       supabase,
@@ -222,9 +260,10 @@ async function ensureSeedWorker(
     .update({
       worker_code: spec.workerCode,
       "Full name": spec.fullName,
-      area: HOMIGO_TEST_AREA,
-      pincode: HOMIGO_TEST_PINCODE,
-      address_line: `${spec.fullName}, ${HOMIGO_TEST_AREA} Dev Seed`,
+      area: geo.area,
+      pincode: geo.pincode,
+      address_line: `${spec.fullName}, ${geo.area} ${geo.note}`,
+      note: geo.note,
       preferred_timing: HOMIGO_TEST_SLOT,
       status: "active",
       is_verified: true,
@@ -279,10 +318,11 @@ export interface HomigoBookingSeedResult {
 }
 
 /**
- * Idempotent dev seed:
+ * Idempotent LOCAL/DEV seed:
  * - 5 Homigo services (if missing)
  * - Active rate cards @ ₹1000 each
- * - 6 test workers per service (30 total)
+ * - 6 Panvel test workers per service (30 total)
+ * - Palghar-city (401404) test workers: 2 AC + 1 of each other service
  */
 export async function seedHomigoBookingTestData(
   supabase: SupabaseClient,
@@ -303,6 +343,16 @@ export async function seedHomigoBookingTestData(
 
   const serviceIdByName = new Map(serviceResults.map((s) => [s.name, s.id]));
   const workers: HomigoBookingSeedResult["workers"] = [];
+  const panvelGeo: SeedGeo = {
+    area: HOMIGO_TEST_AREA,
+    pincode: HOMIGO_TEST_PINCODE,
+    note: `${SEED_NOTE} — Panvel`,
+  };
+  const palgharGeo: SeedGeo = {
+    area: HOMIGO_PALGHAR_TEST_AREA,
+    pincode: HOMIGO_PALGHAR_TEST_PINCODE,
+    note: PALGHAR_SEED_NOTE,
+  };
 
   for (const spec of HOMIGO_BOOKING_SEED_WORKERS) {
     const serviceId = serviceIdByName.get(spec.serviceName);
@@ -310,7 +360,24 @@ export async function seedHomigoBookingTestData(
       throw new Error(`Missing service id for ${spec.serviceName}`);
     }
 
-    const ensured = await ensureSeedWorker(supabase, spec, serviceId);
+    const ensured = await ensureSeedWorker(supabase, spec, serviceId, panvelGeo);
+    workers.push({
+      key: spec.key,
+      serviceName: spec.serviceName,
+      id: ensured.id,
+      workerCode: ensured.workerCode,
+      mobile: spec.mobile,
+      created: ensured.created,
+    });
+  }
+
+  for (const spec of HOMIGO_PALGHAR_SEED_WORKERS) {
+    const serviceId = serviceIdByName.get(spec.serviceName);
+    if (!serviceId) {
+      throw new Error(`Missing service id for ${spec.serviceName}`);
+    }
+
+    const ensured = await ensureSeedWorker(supabase, spec, serviceId, palgharGeo);
     workers.push({
       key: spec.key,
       serviceName: spec.serviceName,
@@ -332,6 +399,15 @@ export async function seedHomigoBookingTestData(
     matchPreview[serviceName] = {
       count: match.workers.length,
       error: match.error,
+    };
+    const palgharMatch = await matchWorkersForServiceRequest(supabase, {
+      serviceType: serviceName,
+      area: HOMIGO_PALGHAR_TEST_AREA,
+      pincode: HOMIGO_PALGHAR_TEST_PINCODE,
+    });
+    matchPreview[`Palghar ${serviceName}`] = {
+      count: palgharMatch.workers.length,
+      error: palgharMatch.error,
     };
   }
 

@@ -4,10 +4,9 @@ import {
   getRazorpayConfig,
   verifyRazorpayWebhookSignature,
 } from "@/lib/payments/razorpay";
+import { isCashOnlyPilotEnabled } from "@/lib/env/runtime";
 import { markBookingPaymentCompleted } from "@/lib/payments/upi-payment";
-import { sendWhatsAppText } from "@/lib/whatsapp/client";
-import { upiPaymentCompletedMessage } from "@/lib/whatsapp/completion-messages";
-import { HOMIGO_UPI_PAYMENT_AMOUNT } from "@/lib/whatsapp/homigo-services";
+import { notifyCustomerUpiPaymentSuccess } from "@/lib/payments/customer-paid-notify";
 
 type RazorpayWebhookPayload = {
   event?: string;
@@ -43,13 +42,16 @@ export async function POST(request: Request) {
     return NextResponse.json({ ok: false, error: "not_configured" }, { status: 503 });
   }
 
-  if (!config.mockMode || process.env.NODE_ENV === "production") {
-    if (!config.webhookSecret) {
-      return NextResponse.json({ ok: false, error: "webhook_secret_missing" }, { status: 503 });
-    }
-    if (!verifyRazorpayWebhookSignature(rawBody, signature, config.webhookSecret)) {
-      return NextResponse.json({ ok: false, error: "invalid_signature" }, { status: 401 });
-    }
+  if (!config.webhookSecret) {
+    return NextResponse.json({ ok: false, error: "webhook_secret_missing" }, { status: 503 });
+  }
+
+  if (!verifyRazorpayWebhookSignature(rawBody, signature, config.webhookSecret)) {
+    return NextResponse.json({ ok: false, error: "invalid_signature" }, { status: 401 });
+  }
+
+  if (isCashOnlyPilotEnabled()) {
+    return NextResponse.json({ ok: true, ignored: true, reason: "cash_only_pilot" });
   }
 
   let payload: RazorpayWebhookPayload;
@@ -68,9 +70,7 @@ export async function POST(request: Request) {
     payload: payload as unknown as Record<string, unknown>,
   });
 
-  if (dedupeError?.code === "23505") {
-    return NextResponse.json({ ok: true, duplicate: true });
-  }
+  const duplicateEvent = dedupeError?.code === "23505";
 
   const event = payload.event ?? "";
   let bookingId: string | undefined;
@@ -85,7 +85,7 @@ export async function POST(request: Request) {
     amountPaise = entity?.amount;
     currency = entity?.currency;
     if (entity?.status && entity.status !== "captured") {
-      return NextResponse.json({ ok: true, ignored: true, reason: "not_captured" });
+      return NextResponse.json({ ok: true, ignored: true, reason: "not_captured", duplicate: duplicateEvent });
     }
   } else if (event === "payment_link.paid") {
     const entity = payload.payload?.payment_link?.entity;
@@ -96,7 +96,7 @@ export async function POST(request: Request) {
   }
 
   if (!bookingId) {
-    return NextResponse.json({ ok: true, ignored: true });
+    return NextResponse.json({ ok: true, ignored: true, duplicate: duplicateEvent });
   }
 
   const result = await markBookingPaymentCompleted(supabase, {
@@ -108,44 +108,35 @@ export async function POST(request: Request) {
   });
 
   if (!result.ok && !result.alreadyCompleted) {
+    const { data: current } = await supabase
+      .from("booking")
+      .select("payment_status, booking_status")
+      .eq("id", bookingId)
+      .maybeSingle();
+    if (String(current?.payment_status ?? "").toLowerCase() === "completed") {
+      return NextResponse.json({
+        ok: true,
+        booking_id: bookingId,
+        already: true,
+      });
+    }
     return NextResponse.json(
       { ok: false, error: result.error ?? "payment_completion_failed" },
       { status: result.error === "amount_mismatch" || result.error === "currency_mismatch" ? 422 : 400 },
     );
   }
 
-  if (result.ok && !result.alreadyCompleted) {
-    const { data: booking } = await supabase
-      .from("booking")
-      .select("customer_id, final_amount")
-      .eq("id", bookingId)
-      .maybeSingle();
-
-    if (booking?.customer_id) {
-      const { data: customer } = await supabase
-        .from("customers")
-        .select("mobile, preferred_language")
-        .eq("id", booking.customer_id)
-        .maybeSingle();
-
-      if (customer?.mobile) {
-        const lang = (customer.preferred_language ?? "mr") as "mr" | "hi" | "en";
-        const ref = bookingId.replace(/-/g, "").slice(0, 8).toUpperCase();
-        await sendWhatsAppText(
-          String(customer.mobile),
-          upiPaymentCompletedMessage(
-            lang,
-            ref,
-            Number(booking.final_amount) || HOMIGO_UPI_PAYMENT_AMOUNT,
-          ),
-        );
-      }
-    }
+  if (result.ok) {
+    await notifyCustomerUpiPaymentSuccess(supabase, {
+      bookingId,
+      alreadyCompleted: result.alreadyCompleted,
+    });
   }
 
   return NextResponse.json({
     ok: true,
     booking_id: bookingId,
     already: result.alreadyCompleted ?? false,
+    duplicate: duplicateEvent,
   });
 }

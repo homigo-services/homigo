@@ -28,11 +28,39 @@ export interface ConversationContext {
   saved_pincode?: string;
   saved_address_line?: string;
   awaiting_custom_date?: boolean;
+  /** True while re-collecting address after the user declined the saved one. */
+  replacing_saved_address?: boolean;
+  /** Previous-address continuation was already offered this booking. */
+  previous_address_offered?: boolean;
+  /** User confirmed using the previous/saved address. */
+  previous_address_confirmed?: boolean;
+  /** Field-level location validation, stored on existing context JSON. */
+  area_status?: "MISSING" | "INVALID" | "PARTIAL" | "VALID" | "CONFIRMED";
+  pincode_status?: "MISSING" | "INVALID" | "PARTIAL" | "VALID" | "CONFIRMED";
+  address_status?: "MISSING" | "INVALID" | "PARTIAL" | "VALID" | "CONFIRMED";
+  address_validation_reason?: string;
+  pending_flat_number?: string;
+  pending_building_name?: string;
+  /** Authoritative current-booking location (may differ from saved profile). */
+  booking_area?: string;
+  booking_pincode?: string;
+  booking_address_line?: string;
+  booking_flat_number?: string;
+  booking_building_name?: string;
+  booking_location_active?: boolean;
+  booking_service_area_status?: string;
+  /** Customer asked to change/enter address; do not replay stale out-of-service. */
+  awaiting_new_location?: boolean;
   processing_lock?: string;
   processing_lock_at?: string;
   /** Set when conversational FSM was reset after 24h customer inactivity. */
   inactivity_reset_at?: string;
   /** Idempotency marker — inbound message that triggered inactivity reset. */
   inactivity_reset_message_id?: string;
+  /** Fallback when last_activity_at / expires_at columns are not migrated yet. */
+  customer_last_activity_at?: string;
+  customer_expires_at?: string;
+  /** Idempotency marker — inbound message that refreshed the sliding expiry. */
+  activity_refresh_message_id?: string;
   [key: string]: unknown;
 }

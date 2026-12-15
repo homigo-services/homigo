@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { getProductionMockMisconfigWarnings } from "@/lib/env/runtime";
+import { getProductionMockMisconfigWarnings, isCashOnlyPilotEnabled } from "@/lib/env/runtime";
 import { getRazorpayConfig } from "@/lib/payments/razorpay";
 import { getWhatsappConfigStatus } from "@/lib/whatsapp/config";
 
@@ -24,6 +24,7 @@ export async function GET() {
     app_url: Boolean(process.env.NEXT_PUBLIC_APP_URL?.trim()),
     workers_import_secret: Boolean(process.env.WORKERS_IMPORT_SECRET?.trim()),
     admin_api_secret: Boolean(process.env.ADMIN_API_SECRET?.trim()),
+    cash_only_pilot: isCashOnlyPilotEnabled(),
   };
 
   const criticalOk =

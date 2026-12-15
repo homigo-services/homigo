@@ -1,8 +1,7 @@
 import { NextResponse } from "next/server";
 import { createSupabaseServerClient } from "@/lib/supabase-server";
 import {
-  unauthorizedAdminResponse,
-  verifyAdminApiRequest,
+  requireAdminApiAccess,
 } from "@/lib/workers/api-auth";
 import { documentUrlsFromImportInput } from "@/lib/workers/documents";
 import { mapWorkerError } from "@/lib/workers/errors";
@@ -17,9 +16,8 @@ import { getVerificationSummary } from "@/lib/workers/verification-rules";
 import type { ImportWorkerInput } from "@/lib/workers/types";
 
 export async function POST(request: Request) {
-  if (!verifyAdminApiRequest(request)) {
-    return unauthorizedAdminResponse();
-  }
+  const denied = await requireAdminApiAccess(request);
+  if (denied) return denied;
 
   try {
     const input = (await request.json()) as ImportWorkerInput;

@@ -4,11 +4,13 @@ import { calculateBookingAmounts } from "@/lib/rate-cards/calculator";
 import { createRateCard, listRateCards } from "@/lib/rate-cards/queries";
 import type { RateCardCreateInput } from "@/lib/rate-cards/queries";
 import {
-  unauthorizedAdminResponse,
-  verifyAdminApiRequest,
+  requireAdminApiAccess,
 } from "@/lib/workers/api-auth";
 
 export async function GET(request: Request) {
+  const denied = await requireAdminApiAccess(request);
+  if (denied) return denied;
+
   try {
     const { searchParams } = new URL(request.url);
     const activeOnly = searchParams.get("activeOnly") === "true";
@@ -33,9 +35,8 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
-  if (!verifyAdminApiRequest(request)) {
-    return unauthorizedAdminResponse();
-  }
+  const denied = await requireAdminApiAccess(request);
+  if (denied) return denied;
 
   try {
     const body = (await request.json()) as RateCardCreateInput;

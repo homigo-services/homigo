@@ -31,7 +31,7 @@ export interface ServiceRequestListOptions {
 }
 
 export interface ServiceRequestWithCustomer extends ServiceRequest {
-  customer?: Pick<Customer, "id" | "name" | "mobile"> | null;
+  customer?: Pick<Customer, "id" | "name" | "mobile" | "preferred_language"> | null;
 }
 
 function normalize(row: Record<string, unknown>): ServiceRequest {
@@ -73,19 +73,25 @@ export async function listServiceRequests(
   );
 
   const customerIds = [...new Set(requests.map((r) => r.customer_id))];
-  const customerMap = new Map<string, Pick<Customer, "id" | "name" | "mobile">>();
+  const customerMap = new Map<
+    string,
+    Pick<Customer, "id" | "name" | "mobile" | "preferred_language">
+  >();
 
   if (customerIds.length > 0) {
     const { data: customers } = await supabase
       .from("customers")
-      .select("id, name, mobile")
+      .select("id, name, mobile, preferred_language")
       .in("id", customerIds);
 
     for (const c of customers ?? []) {
+      const language = c.preferred_language;
       customerMap.set(String(c.id), {
         id: String(c.id),
         name: String(c.name),
         mobile: String(c.mobile),
+        preferred_language:
+          language === "mr" || language === "hi" || language === "en" ? language : "en",
       });
     }
   }
@@ -125,7 +131,7 @@ export async function getServiceRequestById(
 
   const { data: customer } = await supabase
     .from("customers")
-    .select("id, name, mobile, alternate_mobile, area, pincode, address_line")
+    .select("id, name, mobile, preferred_language")
     .eq("id", request.customer_id)
     .maybeSingle();
 
@@ -137,6 +143,7 @@ export async function getServiceRequestById(
             id: String(customer.id),
             name: String(customer.name),
             mobile: String(customer.mobile),
+            preferred_language: customer.preferred_language as Customer["preferred_language"],
           }
         : null,
     },
@@ -235,6 +242,46 @@ export async function updateRateCardAccepted(
   const { data, error } = await supabase
     .from(TABLE)
     .update({ rate_card_accepted: accepted })
+    .eq("id", id)
+    .select("*")
+    .single();
+
+  if (error) {
+    return { data: null, error: error.message };
+  }
+
+  return {
+    data: normalize(data as Record<string, unknown>),
+    error: null,
+  };
+}
+
+export async function updateServiceRequestDetails(
+  supabase: SupabaseClient,
+  id: string,
+  input: {
+    area?: string;
+    pincode?: string;
+    address?: string | null;
+    service_date?: string;
+    preferred_time_slot?: string;
+  },
+): Promise<{ data: ServiceRequest | null; error: string | null }> {
+  const payload: Record<string, unknown> = {};
+  if (input.area !== undefined) payload.area = input.area.trim();
+  if (input.pincode !== undefined) payload.pincode = input.pincode.trim();
+  if (input.address !== undefined) payload.address = input.address?.trim() || null;
+  if (input.service_date !== undefined) payload.service_date = input.service_date;
+  if (input.preferred_time_slot !== undefined) {
+    payload.preferred_time_slot = input.preferred_time_slot.trim();
+  }
+  if (Object.keys(payload).length === 0) {
+    return { data: null, error: null };
+  }
+
+  const { data, error } = await supabase
+    .from(TABLE)
+    .update(payload)
     .eq("id", id)
     .select("*")
     .single();

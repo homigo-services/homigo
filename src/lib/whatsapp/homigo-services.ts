@@ -1,4 +1,6 @@
 /** Homigo WhatsApp booking — canonical service catalog (fixed order). */
+import type { CustomerPreferredLanguage } from "@/lib/customers/types";
+
 export const HOMIGO_BOOKING_SERVICE_NAMES = [
   "AC Technician",
   "Electrician",
@@ -23,8 +25,16 @@ export const HOMIGO_UPI_DISCOUNT = 10;
 /** Bookings allowed from today through today + 7 days (8 dates). */
 export const HOMIGO_BOOKING_DATE_WINDOW_DAYS = 7;
 
-export function homigoRateCardTitle(serviceName: string): string {
-  return `Homigo Rate Card - ${serviceName}`;
+export function homigoRateCardTitle(
+  serviceName: string,
+  lang: CustomerPreferredLanguage = "en",
+): string {
+  const templates: Record<CustomerPreferredLanguage, string> = {
+    en: `Booking details and charges - ${serviceName}`,
+    mr: `बुकिंग तपशील आणि शुल्क - ${serviceName}`,
+    hi: `बुकिंग विवरण और शुल्क - ${serviceName}`,
+  };
+  return templates[lang];
 }
 
 /** Workers contacted per matching batch (Batch 1, Batch 2, …). */

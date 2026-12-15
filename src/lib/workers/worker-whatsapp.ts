@@ -21,7 +21,6 @@ import { executeWorkerCompletionOtpVerification } from "@/lib/bookings/completio
 import {
   workerCompletionOtpExpiredMessage,
   workerCompletionOtpFailedMessage,
-  workerCompletionOtpInvalidFormatMessage,
   workerCompletionOtpSuccessMessage,
   workerCompletionOtpTooManyAttemptsMessage,
 } from "./worker-completion-messages";
@@ -71,11 +70,7 @@ async function handleWorkerCompletionOtpWhatsApp(
 
   const pending = await getBookingPendingWorkerOtpVerification(supabase, worker.id);
   if (!pending) {
-    const send = await sendWhatsAppText(
-      worker.mobile,
-      workerCompletionOtpInvalidFormatMessage(worker.lang),
-    );
-    return { handled: true, replied: send.ok };
+    return null;
   }
 
   const result = await executeWorkerCompletionOtpVerification(supabase, {

@@ -32,6 +32,10 @@ export interface WhatsappConversation {
   context: Record<string, unknown>;
   last_message_id: string | null;
   last_message_at: string | null;
+  /** Last genuine inbound customer message. Bot outbound must not update this. */
+  last_activity_at?: string | null;
+  /** Sliding expiry = last_activity_at + 24h. */
+  expires_at?: string | null;
   created_at: string;
   updated_at: string;
 }

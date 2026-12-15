@@ -1,4 +1,5 @@
 import type { CustomerPreferredLanguage } from "@/lib/customers/types";
+import { isCashOnlyPilotEnabled } from "@/lib/env/runtime";
 import {
   HOMIGO_CASH_PAYMENT_AMOUNT,
   HOMIGO_UPI_DISCOUNT,
@@ -13,12 +14,12 @@ export function completionOtpCustomerMessage(
     en: `Your service is complete. Your verification OTP is ${otp}.
 
 Please share this OTP with the Homigo technician. The technician will enter it to confirm completion.`,
-    mr: `तुमची सेवा पूर्ण झाली आहे. तुमचा verification OTP ${otp} आहे.
+    mr: `तुमची सेवा पूर्ण झाली आहे. तुमचा सत्यापन OTP ${otp} आहे.
 
-कृपया हा OTP Homigo Technician ला सांगा. Technician completion confirm करण्यासाठी OTP enter करेल.`,
-    hi: `Aapki service complete ho gayi hai. Aapka verification OTP ${otp} hai.
+कृपया हा OTP Homigo तंत्रज्ञाला सांगा. तंत्रज्ञ सेवा पूर्ण झाल्याची पुष्टी करण्यासाठी OTP प्रविष्ट करेल.`,
+    hi: `आपकी सेवा पूरी हो गई है। आपका सत्यापन OTP ${otp} है।
 
-Kripya yeh OTP Homigo Technician ko batayein. Technician completion confirm karne ke liye OTP enter karega.`,
+कृपया यह OTP Homigo Technician को बताएं। Technician सेवा पूरी होने की पुष्टि करने के लिए OTP दर्ज करेगा।`,
   };
   return templates[lang];
 }
@@ -27,8 +28,8 @@ Kripya yeh OTP Homigo Technician ko batayein. Technician completion confirm karn
 export function customerAwaitingWorkerOtpMessage(lang: CustomerPreferredLanguage): string {
   const templates = {
     en: "Please share the OTP you received with the Homigo technician. They will enter it to confirm service completion. You do not need to type the OTP here.",
-    mr: "कृपया तुम्हाला मिळालेला OTP Homigo Technician ला सांगा. ते completion confirm करण्यासाठी OTP enter करतील. तुम्हाला येथे OTP टाइप करण्याची गरज नाही.",
-    hi: "Kripya aapko mila OTP Homigo Technician ko batayein. Woh completion confirm karne ke liye OTP enter karenge. Aapko yahan OTP type karne ki zarurat nahi hai.",
+    mr: "कृपया तुम्हाला मिळालेला OTP Homigo तंत्रज्ञाला सांगा. ते सेवा पूर्ण झाल्याची पुष्टी करण्यासाठी OTP प्रविष्ट करतील. तुम्हाला येथे OTP टाइप करण्याची गरज नाही.",
+    hi: "कृपया आपको मिला OTP Homigo तकनीशियन को बताएं। वे सेवा पूर्ण होने की पुष्टि करने के लिए OTP दर्ज करेंगे। आपको यहाँ OTP टाइप करने की ज़रूरत नहीं है।",
   };
   return templates[lang];
 }
@@ -75,8 +76,8 @@ export function completionVerifiedMessage(lang: CustomerPreferredLanguage): stri
 export function bookingConfirmedAwaitOtpMessage(lang: CustomerPreferredLanguage): string {
   const templates = {
     en: "Your booking is confirmed. You will receive an OTP on WhatsApp when the technician completes the service.",
-    mr: "तुमची booking confirm आहे. Technician सेवा पूर्ण करताच तुम्हाला WhatsApp वर OTP मिळेल.",
-    hi: "आपकी booking confirm है। Technician सेवा पूर्ण करte hi आपको WhatsApp par OTP milega.",
+    mr: "तुमची बुकिंग निश्चित झाली आहे. तंत्रज्ञ सेवा पूर्ण करताच तुम्हाला WhatsApp वर OTP मिळेल.",
+    hi: "आपकी बुकिंग की पुष्टि हो गई है। तकनीशियन सेवा पूर्ण करते ही आपको WhatsApp पर OTP मिलेगा।",
   };
   return templates[lang];
 }
@@ -86,20 +87,41 @@ export function paymentModeMenu(lang: CustomerPreferredLanguage): string {
   const upi = HOMIGO_UPI_PAYMENT_AMOUNT;
   const discount = HOMIGO_UPI_DISCOUNT;
 
+  if (isCashOnlyPilotEnabled()) {
+    const cashOnly = {
+      en: `Please select payment method:
+
+1. Cash — ₹${cash}
+
+Reply with 1.`,
+      mr: `भुगतानाची पद्धत निवडा:
+
+1. Cash — ₹${cash}
+
+1 पाठवा.`,
+      hi: `भुगतान का तरीका चुनें:
+
+1. Cash — ₹${cash}
+
+1 भेजें।`,
+    };
+    return cashOnly[lang];
+  }
+
   const templates = {
-    en: `Service completion verified. Please select payment method:
+    en: `Please select payment method:
 
 1. Cash — ₹${cash}
 2. UPI — ₹${upi} (₹${discount} discount)
 
 Reply with 1 or 2.`,
-    mr: `सेवा पूर्ण झाल्याची पुष्टी झाली. Payment method निवडा:
+    mr: `भुगतानाची पद्धत निवडा:
 
 1. Cash — ₹${cash}
 2. UPI — ₹${upi} (₹${discount} सवलत)
 
 1 किंवा 2 पाठवा.`,
-    hi: `सेवा पूर्ण होने की पुष्टि हो गई। Payment method चुनें:
+    hi: `भुगतान का तरीका चुनें:
 
 1. Cash — ₹${cash}
 2. UPI — ₹${upi} (₹${discount} छूट)
@@ -110,11 +132,17 @@ Reply with 1 or 2.`,
 }
 
 export function invalidPaymentModeReply(lang: CustomerPreferredLanguage): string {
-  const templates = {
-    en: "Invalid choice. Reply with 1 for Cash or 2 for UPI.",
-    mr: "चुकीची निवड. Cash साठी 1 किंवा UPI साठी 2 पाठवा.",
-    hi: "गलत चयन। Cash के लिए 1 या UPI के लिए 2 भेजें।",
-  };
+  const templates = isCashOnlyPilotEnabled()
+    ? {
+        en: "Invalid choice. Reply with 1 for Cash.",
+        mr: "चुकीची निवड. Cash साठी 1 पाठवा.",
+        hi: "गलत चयन। Cash के लिए 1 भेजें।",
+      }
+    : {
+        en: "Invalid choice. Reply with 1 for Cash or 2 for UPI.",
+        mr: "चुकीची निवड. Cash साठी 1 किंवा UPI साठी 2 पाठवा.",
+        hi: "गलत चयन। Cash के लिए 1 या UPI के लिए 2 भेजें।",
+      };
   return `${templates[lang]}\n\n${paymentModeMenu(lang)}`;
 }
 
@@ -139,16 +167,16 @@ export function paymentModeSavedMessage(
 Payment status: Pending
 
 We will update you when payment is processed.`,
-    mr: `✅ Payment method save झाला: ${label}
+    mr: `✅ भुगतान पद्धत जतन केली: ${label}
 
 📋 Ref: ${input.bookingRef}
 💰 रक्कम: ₹${amount}
-Payment status: Pending`,
-    hi: `✅ Payment method save ho gaya: ${label}
+भुगतान स्थिती: प्रलंबित`,
+    hi: `✅ भुगतान का तरीका सहेज लिया गया: ${label}
 
 📋 Ref: ${input.bookingRef}
 💰 राशि: ₹${amount}
-Payment status: Pending`,
+भुगतान स्थिति: लंबित`,
   };
   return templates[lang];
 }
@@ -164,14 +192,14 @@ export function paymentModeAlreadySelectedMessage(
 
 💰 Amount: ₹${amount}
 Payment status: Pending`,
-    mr: `Booking ${input.bookingRef} साठी payment method आधीच ${label} आहे.
+    mr: `बुकिंग ${input.bookingRef} साठी भुगतान पद्धत आधीच ${label} आहे.
 
 💰 रक्कम: ₹${amount}
-Payment status: Pending`,
-    hi: `Booking ${input.bookingRef} ke liye payment method pehle se ${label} hai.
+भुगतान स्थिती: प्रलंबित`,
+    hi: `बुकिंग ${input.bookingRef} के लिए भुगतान का तरीका पहले से ${label} है।
 
 💰 राशि: ₹${amount}
-Payment status: Pending`,
+भुगतान स्थिति: लंबित`,
   };
   return templates[lang];
 }
@@ -184,8 +212,8 @@ export function upiPaymentPendingMessage(
   const value = Math.round(amount);
   const templates = {
     en: `UPI payment of ₹${value} for booking ${bookingRef} is pending. We will notify you when payment processing is available.`,
-    mr: `Booking ${bookingRef} साठी ₹${value} UPI payment pending आहे.`,
-    hi: `Booking ${bookingRef} ke liye ₹${value} UPI payment pending hai.`,
+    mr: `बुकिंग ${bookingRef} साठी ₹${value} UPI भुगतान प्रलंबित आहे.`,
+    hi: `बुकिंग ${bookingRef} के लिए ₹${value} का UPI भुगतान लंबित है।`,
   };
   return templates[lang];
 }
@@ -212,14 +240,14 @@ We will confirm once payment is received.`,
 ${input.url}
 
 Payment मिळाल्यावर confirm करू.`,
-    hi: `✅ Booking ${input.bookingRef} — UPI payment
+    hi: `✅ Booking ${input.bookingRef} — UPI भुगतान
 
 💰 राशि: ₹${value}
 
-Yahan pay karein:
+यहाँ भुगतान करें:
 ${input.url}
 
-Payment milne par confirm karenge.`,
+भुगतान प्राप्त होने पर हम इसकी पुष्टि करेंगे।`,
   };
   return templates[lang];
 }
@@ -233,7 +261,7 @@ export function upiPaymentCompletedMessage(
   const templates = {
     en: `✅ UPI payment of ₹${value} received for booking ${bookingRef}. Thank you for choosing Homigo!`,
     mr: `✅ Booking ${bookingRef} साठी ₹${value} UPI payment मिळाले. Homigo निवडल्याबद्दल धन्यवाद!`,
-    hi: `✅ Booking ${bookingRef} ke liye ₹${value} UPI payment mil gaya. Homigo chunne ke liye dhanyavaad!`,
+    hi: `Booking ${bookingRef} के लिए ₹${value} का UPI भुगतान प्राप्त हो गया है। Homigo चुनने के लिए धन्यवाद!`,
   };
   return templates[lang];
 }
@@ -246,8 +274,8 @@ export function cashPaymentPendingMessage(
   const value = Math.round(amount);
   const templates = {
     en: `Cash payment of ₹${value} for booking ${bookingRef} is pending confirmation.`,
-    mr: `Booking ${bookingRef} साठी ₹${value} cash payment confirm होण्याची वाट पाहत आहे.`,
-    hi: `Booking ${bookingRef} ke liye ₹${value} cash payment confirm hone ka intezar hai.`,
+    mr: `बुकिंग ${bookingRef} साठी ₹${value} रोख भुगतानाची पुष्टी होण्याची वाट पाहत आहे.`,
+    hi: `बुकिंग ${bookingRef} के लिए ₹${value} नकद भुगतान की पुष्टि का इंतज़ार है।`,
   };
   return templates[lang];
 }
@@ -255,8 +283,8 @@ export function cashPaymentPendingMessage(
 export function noOtpPendingMessage(lang: CustomerPreferredLanguage): string {
   const templates = {
     en: "No OTP is pending. Please wait for the technician to complete the service.",
-    mr: "कोणताही OTP pending नाही. Technician सेवा पूर्ण होईपर्यंत थांबा.",
-    hi: "Koi OTP pending nahi hai. Technician service complete hone tak wait karein.",
+    mr: "कोणताही OTP प्रलंबित नाही. तंत्रज्ञ सेवा पूर्ण होईपर्यंत थांबा.",
+    hi: "कोई OTP लंबित नहीं है। तकनीशियन सेवा पूर्ण होने तक प्रतीक्षा करें।",
   };
   return templates[lang];
 }
@@ -264,8 +292,8 @@ export function noOtpPendingMessage(lang: CustomerPreferredLanguage): string {
 export function alreadyVerifiedOtpMessage(lang: CustomerPreferredLanguage): string {
   const templates = {
     en: "Service completion is already verified.",
-    mr: "Service completion आधीच verify झाले आहे.",
-    hi: "Service completion pehle se verify ho chuka hai.",
+    mr: "सेवा पूर्ण झाल्याची पुष्टी आधीच झाली आहे.",
+    hi: "सेवा पूर्ण होने की पुष्टि पहले ही हो चुकी है।",
   };
   return templates[lang];
 }
@@ -289,22 +317,22 @@ export function cashPaymentCompletedMessage(
 💳 Payment: Cash — Completed
 
 Thank you for choosing Homigo!`,
-    mr: `✅ तुमची service पूर्ण झाली आणि ₹${amount} cash payment received झाले.
+    mr: `✅ तुमची सेवा पूर्ण झाली आणि ₹${amount} रोख भुगतान प्राप्त झाले.
 
 📋 Ref: ${input.bookingRef}
 🔧 ${input.serviceType}
 👷 ${input.workerName}
-💳 Payment: Cash — Completed
+💳 भुगतान: रोख — पूर्ण
 
 Homigo निवडल्याबद्दल धन्यवाद!`,
-    hi: `✅ Aapki service complete ho gayi aur ₹${amount} cash payment receive ho gaya.
+    hi: `✅ आपकी सेवा पूर्ण हो गई और ₹${amount} नकद भुगतान प्राप्त हो गया।
 
 📋 Ref: ${input.bookingRef}
 🔧 ${input.serviceType}
 👷 ${input.workerName}
-💳 Payment: Cash — Completed
+💳 भुगतान: नकद — पूर्ण
 
-Homigo choose karne ke liye dhanyavaad!`,
+Homigo चुनने के लिए धन्यवाद!`,
   };
   return templates[lang];
 }

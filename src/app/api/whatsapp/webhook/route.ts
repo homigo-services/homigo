@@ -10,6 +10,7 @@ import {
   tryClaimWebhookEvent,
 } from "@/lib/whatsapp/conversation";
 import { normalizeWhatsAppMobile, parseWhatsAppWebhook } from "@/lib/whatsapp/parser";
+import { secretsEqual } from "@/lib/auth/secret-compare";
 import { verifyWhatsAppWebhookSignature } from "@/lib/whatsapp/webhook-signature";
 
 function payloadHash(body: unknown): string {
@@ -31,7 +32,7 @@ export async function GET(request: Request) {
   }
 
   const webhookVerifyToken = process.env.WHATSAPP_WEBHOOK_VERIFY_TOKEN?.trim();
-  if (!webhookVerifyToken || token !== webhookVerifyToken) {
+  if (!webhookVerifyToken || !token || !secretsEqual(token, webhookVerifyToken)) {
     return new NextResponse("Forbidden", { status: 403 });
   }
 

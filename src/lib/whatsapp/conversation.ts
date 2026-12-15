@@ -4,7 +4,11 @@ import type {
   WhatsappConversation,
   WhatsappConversationState,
 } from "./types";
-import { buildFreshOnboardingContext, buildLanguageSelectedContext } from "./context-builders";
+import {
+  buildFreshOnboardingContext,
+  buildLanguagePreservingRestartContext,
+  buildLanguageSelectedContext,
+} from "./context-builders";
 import {
   CONVERSATION_PHASE_READY,
   type ConversationContext,
@@ -204,6 +208,8 @@ export async function updateConversation(
     context?: ConversationContext;
     last_message_id?: string;
     last_message_at?: string;
+    last_activity_at?: string;
+    expires_at?: string;
     customer_id?: string;
     service_request_id?: string | null;
     booking_id?: string | null;
@@ -221,6 +227,9 @@ export async function updateConversation(
     payload.last_message_id = patch.last_message_id;
   if (patch.last_message_at !== undefined)
     payload.last_message_at = patch.last_message_at;
+  if (patch.last_activity_at !== undefined)
+    payload.last_activity_at = patch.last_activity_at;
+  if (patch.expires_at !== undefined) payload.expires_at = patch.expires_at;
   if (patch.customer_id !== undefined) payload.customer_id = patch.customer_id;
   if (patch.service_request_id !== undefined)
     payload.service_request_id = patch.service_request_id;
@@ -275,19 +284,85 @@ export async function markLanguageSelectionPending(
   });
 }
 
-/** Reset a finished booking conversation so a greeting starts fresh onboarding. */
+/** Reset booking fields for a new request. Keeps language once it has been confirmed. */
 export async function resetConversationForNewBooking(
   supabase: SupabaseClient,
   conversation: WhatsappConversation,
   messageId: string,
+  options?: { languageConfirmed?: boolean },
 ): Promise<{ data: WhatsappConversation | null; error: string | null }> {
+  const ctx = conversation.context as ConversationContext;
+  const languageConfirmed =
+    options?.languageConfirmed ||
+    (typeof ctx.language_confirmed_at === "string" &&
+      ctx.language_confirmed_at.trim().length > 0);
+
+  if (languageConfirmed) {
+    return updateConversation(supabase, conversation.id, {
+      state: "service_selection",
+      preferred_language: conversation.preferred_language,
+      service_request_id: null,
+      booking_id: null,
+      last_message_id: messageId,
+      last_message_at: new Date().toISOString(),
+      context: buildLanguagePreservingRestartContext(
+        conversation.preferred_language,
+        ctx.language_confirmed_at,
+      ),
+    });
+  }
+
   return updateConversation(supabase, conversation.id, {
     state: "language_selection",
     service_request_id: null,
     booking_id: null,
     last_message_id: messageId,
     last_message_at: new Date().toISOString(),
-    context: freshOnboardingContext(),
+    context: freshOnboardingContext({
+      language_confirmed_at: ctx.language_confirmed_at,
+    }),
+  });
+}
+
+function bookingRefFromId(bookingId: string): string {
+  return bookingId.replace(/-/g, "").slice(0, 8).toUpperCase();
+}
+
+/** Mark conversation terminal after booking payment completes (UPI/cash). */
+export async function finalizeConversationAfterBookingCompleted(
+  supabase: SupabaseClient,
+  input: {
+    customerMobile: string;
+    bookingId: string;
+    serviceRequestId?: string | null;
+    paymentMode: "cash" | "upi";
+    finalAmount?: number;
+    messageId?: string;
+  },
+): Promise<{ data: WhatsappConversation | null; error: string | null }> {
+  const conv = await getConversationByMobile(supabase, input.customerMobile);
+  if (!conv.data) return { data: null, error: null };
+
+  const ctx = (conv.data.context as ConversationContext) ?? {};
+  const now = new Date().toISOString();
+  const bookingRef = bookingRefFromId(input.bookingId);
+
+  return updateConversation(supabase, conv.data.id, {
+    state: "completed",
+    booking_id: input.bookingId,
+    service_request_id: input.serviceRequestId ?? conv.data.service_request_id,
+    last_message_id: input.messageId,
+    last_message_at: now,
+    context: {
+      ...ctx,
+      phase: "completed",
+      booking_id: input.bookingId,
+      payment_mode: input.paymentMode,
+      payment_status: "completed",
+      payment_completed_at: now,
+      booking_ref: bookingRef,
+      final_amount: input.finalAmount,
+    },
   });
 }
 
@@ -305,17 +380,33 @@ export async function tryClaimWebhookEvent(
     return { claimed: false, duplicate: false, error: "Missing message ID" };
   }
 
+  const now = new Date().toISOString();
   const { error } = await supabase.from("whatsapp_processed_events").insert({
     message_id: input.messageId,
     event_type: input.eventType ?? "message",
     whatsapp_mobile: input.whatsappMobile ?? null,
-    processed_at: new Date().toISOString(),
+    processed_at: now,
     status: "processed",
     payload_hash: input.payloadHash ?? null,
   });
 
   if (error) {
     if (error.code === "23505") {
+      const { data: reclaimed } = await supabase
+        .from("whatsapp_processed_events")
+        .update({
+          status: "processed",
+          error_message: null,
+          processed_at: now,
+          payload_hash: input.payloadHash ?? null,
+        })
+        .eq("message_id", input.messageId)
+        .eq("status", "failed")
+        .select("message_id")
+        .maybeSingle();
+      if (reclaimed?.message_id) {
+        return { claimed: true, duplicate: false, error: null };
+      }
       return { claimed: false, duplicate: true, error: null };
     }
     return { claimed: false, duplicate: false, error: error.message };

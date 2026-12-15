@@ -4,6 +4,7 @@ import { createSupabaseServiceClient } from "@/lib/supabase-server";
 import { getServiceRequestMatchingSummary } from "@/lib/service-requests/matching-summary";
 import { fetchServiceCatalog } from "@/lib/workers/service-resolver";
 import { listOffersForServiceRequest } from "@/lib/workers/offers";
+import { processExpiredWorkerOffers } from "@/lib/workers/batch-matching";
 import { getBatchStatus } from "@/lib/workers/matching";
 import { normalizeWhatsAppMobile } from "@/lib/whatsapp/parser";
 
@@ -82,6 +83,7 @@ export async function GET(request: Request) {
     (conversation?.context as Record<string, unknown> | null)?.booking_id;
 
   if (srId) {
+    await processExpiredWorkerOffers(supabase);
     const summary = await getServiceRequestMatchingSummary(supabase, String(srId));
     matching = summary.data;
     const offerList = await listOffersForServiceRequest(supabase, String(srId));

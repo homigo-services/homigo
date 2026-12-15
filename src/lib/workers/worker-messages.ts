@@ -3,6 +3,13 @@ export interface WorkerOfferMessageContext {
   area: string;
   serviceDate: string;
   preferredTimeSlot: string;
+  bookingReference?: string;
+}
+
+/** Short non-PII reference for worker messages (offer id, never a phone number). */
+export function shortOfferReference(offerId: string): string {
+  const compact = String(offerId ?? "").replace(/-/g, "");
+  return compact.slice(-8).toUpperCase() || "OFFER";
 }
 
 export function workerOfferNotificationMessage(
@@ -10,11 +17,13 @@ export function workerOfferNotificationMessage(
   ctx: WorkerOfferMessageContext,
 ): string {
   const slot = ctx.preferredTimeSlot.replace(/-/g, "–");
+  const ref = ctx.bookingReference?.trim() || "OFFER";
   const templates = {
     mr: `Homigo कडून नवीन service request उपलब्ध आहे.
 
 Service: ${ctx.serviceType}
 Area: ${ctx.area}
+Ref: ${ref}
 Date: ${ctx.serviceDate}
 Preferred Time: ${slot}
 
@@ -24,6 +33,7 @@ Preferred Time: ${slot}
 
 Service: ${ctx.serviceType}
 Area: ${ctx.area}
+Ref: ${ref}
 Date: ${ctx.serviceDate}
 Preferred Time: ${slot}
 
@@ -33,6 +43,7 @@ Preferred Time: ${slot}
 
 Service: ${ctx.serviceType}
 Area: ${ctx.area}
+Ref: ${ref}
 Date: ${ctx.serviceDate}
 Preferred Time: ${slot}
 
@@ -44,7 +55,8 @@ Preferred Time: ${slot}
 
 export function workerOfferSmsMessage(ctx: WorkerOfferMessageContext): string {
   const slot = ctx.preferredTimeSlot.replace(/-/g, "-");
-  return `Homigo: ${ctx.serviceType} at ${ctx.area}, ${ctx.serviceDate} ${slot}. Reply 1=Accept 2=Reject`;
+  const ref = ctx.bookingReference?.trim() || "OFFER";
+  return `Homigo: ${ctx.serviceType} at ${ctx.area}, ${ctx.serviceDate} ${slot}. Ref ${ref}. Reply 1=Accept 2=Reject`;
 }
 
 export function workerOfferAcceptedMessage(lang: "mr" | "hi" | "en"): string {

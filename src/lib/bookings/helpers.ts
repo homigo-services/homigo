@@ -45,6 +45,19 @@ export function formatDate(date: string | null | undefined): string {
   });
 }
 
+export function formatDateTime(date: string | null | undefined): string {
+  if (!date) return "—";
+  const parsed = new Date(date);
+  if (Number.isNaN(parsed.getTime())) return date;
+  return parsed.toLocaleString("en-IN", {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  });
+}
+
 export function formatTimeSlot(slot: string | null | undefined): string {
   if (!slot) return "—";
   const parts = slot.split(":");

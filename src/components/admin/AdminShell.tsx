@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect } from "react";
 import { AdminHeader } from "@/components/admin/AdminHeader";
 import {
   AdminSidebar,
@@ -8,6 +9,34 @@ import {
 
 export function AdminShell({ children }: { children: React.ReactNode }) {
   const { mobileOpen, openMobile, closeMobile } = useAdminSidebar();
+
+  useEffect(() => {
+    let cancelled = false;
+
+    async function checkSession() {
+      const res = await fetch("/api/admin/auth/session", { credentials: "include" });
+      if (cancelled) return;
+      if (res.status === 401) {
+        window.location.href = "/admin/login?expired=1";
+      }
+    }
+
+    void checkSession();
+    const timer = window.setInterval(() => {
+      void checkSession();
+    }, 60_000);
+
+    function onFocus() {
+      void checkSession();
+    }
+    window.addEventListener("focus", onFocus);
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+      window.removeEventListener("focus", onFocus);
+    };
+  }, []);
 
   return (
     <div className="min-h-screen overflow-x-hidden bg-homigo-bg">

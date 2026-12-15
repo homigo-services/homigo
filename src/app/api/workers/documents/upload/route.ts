@@ -1,16 +1,14 @@
 import { NextResponse } from "next/server";
 import { createSupabaseServerClient } from "@/lib/supabase-server";
 import {
-  unauthorizedAdminResponse,
-  verifyAdminApiRequest,
+  requireAdminApiAccess,
 } from "@/lib/workers/api-auth";
 import { documentKeyToType } from "@/lib/workers/documents";
 import { uploadWorkerDocumentToStorage } from "@/lib/workers/document-upload-server";
 
 export async function POST(request: Request) {
-  if (!verifyAdminApiRequest(request)) {
-    return unauthorizedAdminResponse();
-  }
+  const denied = await requireAdminApiAccess(request);
+  if (denied) return denied;
 
   try {
     const formData = await request.formData();

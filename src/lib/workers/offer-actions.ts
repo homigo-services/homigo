@@ -1,7 +1,8 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { getActiveRateCard } from "@/lib/bookings/rate-card";
 import { HOMIGO_SERVICE_BASE_PRICE } from "@/lib/whatsapp/homigo-services";
-import { resolveServiceId } from "./matching";
+import { validateBookingDateAndSlot } from "@/lib/whatsapp/slots";
+import { expireDuePendingOffers, isOfferPastExpiry, resolveServiceId } from "./matching";
 import { findOfferByTokenHash } from "./offers";
 import { hashOfferAcceptToken } from "./offer-tokens";
 import { workerLog } from "./worker-log";
@@ -20,6 +21,7 @@ export type AcceptOfferErrorCode =
   | "service_request_not_found"
   | "rate_card_missing"
   | "rpc_failed"
+  | "schedule_expired"
   | "unknown";
 
 export type RejectOfferErrorCode =
@@ -121,6 +123,27 @@ async function buildAcceptRpcParams(
 
   if (!sr.rate_card_accepted) {
     return { params: null, error: "rate_card_not_accepted" };
+  }
+
+  const schedule = validateBookingDateAndSlot({
+    selectedDate: String(sr.service_date ?? ""),
+    selectedSlot: String(sr.preferred_time_slot ?? ""),
+  });
+  if (schedule.nextAction !== "CONTINUE") {
+    workerLog("WORKER-OFFER-ACCEPT", {
+      serviceRequestId: offer.service_request_id,
+      offerId: offer.id,
+      workerId: offer.worker_id,
+      batchNumber: offer.batch_number,
+      channel: "app",
+      status: "failed",
+      result: "schedule_expired",
+    });
+    return {
+      params: null,
+      error: "schedule_expired",
+      message: "Booking date or time slot is no longer valid",
+    };
   }
 
   const resolved = await resolveServiceId(supabase, {
@@ -238,6 +261,74 @@ export async function acceptWorkerOffer(
       serviceRequestId: offer.service_request_id,
       channel: input.channel,
     };
+  }
+
+  if (offer.status === "rejected") {
+    workerLog("WORKER-OFFER-ACCEPT", {
+      serviceRequestId: offer.service_request_id,
+      offerId: offer.id,
+      workerId: offer.worker_id,
+      batchNumber: offer.batch_number,
+      channel: input.channel,
+      status: "failed",
+      result: "offer_not_pending",
+    });
+    return {
+      ok: false,
+      error: "offer_not_pending",
+      offerId: offer.id,
+      workerId: offer.worker_id,
+      serviceRequestId: offer.service_request_id,
+      channel: input.channel,
+    };
+  }
+
+  if (offer.status === "expired") {
+    workerLog("WORKER-OFFER-ACCEPT", {
+      serviceRequestId: offer.service_request_id,
+      offerId: offer.id,
+      workerId: offer.worker_id,
+      batchNumber: offer.batch_number,
+      channel: input.channel,
+      status: "failed",
+      result: "offer_expired",
+    });
+    return {
+      ok: false,
+      error: "offer_expired",
+      offerId: offer.id,
+      workerId: offer.worker_id,
+      serviceRequestId: offer.service_request_id,
+      channel: input.channel,
+    };
+  }
+
+  if (isOfferPastExpiry(offer.expires_at) && offer.status === "pending") {
+    await expireDuePendingOffers(supabase);
+    const { data: refreshed } = await supabase
+      .from("worker_service_offers")
+      .select("status")
+      .eq("id", offer.id)
+      .maybeSingle();
+    if (String(refreshed?.status ?? offer.status) !== "accepted") {
+      workerLog("WORKER-OFFER-ACCEPT", {
+        serviceRequestId: offer.service_request_id,
+        offerId: offer.id,
+        workerId: offer.worker_id,
+        batchNumber: offer.batch_number,
+        channel: input.channel,
+        status: "failed",
+        result: "offer_expired",
+      });
+      return {
+        ok: false,
+        error: "offer_expired",
+        offerId: offer.id,
+        workerId: offer.worker_id,
+        serviceRequestId: offer.service_request_id,
+        channel: input.channel,
+      };
+    }
   }
 
   const rpcContext = await buildAcceptRpcParams(supabase, offer);

@@ -1,9 +1,8 @@
 import type { CustomerPreferredLanguage } from "@/lib/customers/types";
-import {
-  CONVERSATION_PHASE_READY,
-  type ConversationContext,
-} from "./conversation-context";
+import type { ConversationContext } from "./conversation-context";
 import type { ServiceMenuEntry } from "./service-menu";
+
+const CONVERSATION_PHASE_READY = "ready";
 
 /** Keys that must not survive onboarding reset or new-booking start. */
 export const BOOKING_CONTEXT_KEYS = [
@@ -33,7 +32,25 @@ export const BOOKING_CONTEXT_KEYS = [
   "saved_area",
   "saved_pincode",
   "saved_address_line",
+  "pending_flat_number",
+  "pending_building_name",
+  "booking_area",
+  "booking_pincode",
+  "booking_address_line",
+  "booking_flat_number",
+  "booking_building_name",
+  "booking_location_active",
+  "booking_service_area_status",
+  "awaiting_new_location",
   "awaiting_custom_date",
+  "replacing_saved_address",
+  "previous_address_offered",
+  "previous_address_confirmed",
+  "address_source",
+  "area_status",
+  "pincode_status",
+  "address_status",
+  "address_validation_reason",
   "processing_lock",
   "processing_lock_at",
 ] as const;
@@ -48,13 +65,26 @@ export function stripBookingContextFields(
   return next;
 }
 
-/** Clean onboarding — no booking fields. */
+/** Clean onboarding — no booking fields. Preserves language_confirmed_at if provided. */
 export function buildFreshOnboardingContext(
   overrides: Partial<ConversationContext> = {},
 ): ConversationContext {
   return stripBookingContextFields({
     whatsapp_onboarding_started: true,
     ...overrides,
+  });
+}
+
+/** Restart booking while keeping an already-selected language. */
+export function buildLanguagePreservingRestartContext(
+  language: CustomerPreferredLanguage,
+  languageConfirmedAt?: string,
+  extra: Partial<ConversationContext> = {},
+): ConversationContext {
+  return stripBookingContextFields({
+    ...buildLanguageSelectedContext(language, true),
+    language_confirmed_at: languageConfirmedAt ?? new Date().toISOString(),
+    ...extra,
   });
 }
 
@@ -88,6 +118,43 @@ export function buildServiceSelectedContext(input: {
   };
 }
 
+/** Booking fields that should survive step changes when already collected. */
+export function preserveCollectedBookingProgress(
+  base: ConversationContext,
+): Partial<ConversationContext> {
+  return {
+    language_confirmed_at: base.language_confirmed_at,
+    whatsapp_onboarding_started: base.whatsapp_onboarding_started,
+    service_id: base.service_id,
+    service_name: base.service_name,
+    original_message: base.original_message,
+    service_date: base.service_date,
+    preferred_time_slot: base.preferred_time_slot,
+    service_menu: base.service_menu,
+    replacing_saved_address: base.replacing_saved_address,
+    previous_address_offered: base.previous_address_offered,
+    previous_address_confirmed: base.previous_address_confirmed,
+    address_source: base.address_source,
+    area_status: base.area_status,
+    pincode_status: base.pincode_status,
+    address_status: base.address_status,
+    address_validation_reason: base.address_validation_reason,
+    saved_area: base.saved_area,
+    saved_pincode: base.saved_pincode,
+    saved_address_line: base.saved_address_line,
+    pending_flat_number: base.pending_flat_number,
+    pending_building_name: base.pending_building_name,
+    booking_area: base.booking_area,
+    booking_pincode: base.booking_pincode,
+    booking_address_line: base.booking_address_line,
+    booking_flat_number: base.booking_flat_number,
+    booking_building_name: base.booking_building_name,
+    booking_location_active: base.booking_location_active,
+    booking_service_area_status: base.booking_service_area_status,
+    awaiting_new_location: base.awaiting_new_location,
+  };
+}
+
 /** Collecting a profile field during booking. */
 export function buildDetailsCollectionContext(input: {
   base: ConversationContext;
@@ -95,13 +162,10 @@ export function buildDetailsCollectionContext(input: {
 }): ConversationContext {
   return {
     ...stripBookingContextFields(input.base),
+    ...preserveCollectedBookingProgress(input.base),
     phase: "booking",
-    service_id: input.base.service_id,
-    service_name: input.base.service_name,
-    original_message: input.base.original_message,
-    language_confirmed_at: input.base.language_confirmed_at,
-    whatsapp_onboarding_started: input.base.whatsapp_onboarding_started,
     collecting_field: input.collectingField,
+    replacing_saved_address: input.base.replacing_saved_address,
   };
 }
 
@@ -114,12 +178,29 @@ export function buildAddressConfirmationContext(input: {
 }): ConversationContext {
   return {
     ...stripBookingContextFields(input.base),
+    ...preserveCollectedBookingProgress(input.base),
     phase: "confirm_saved_address",
-    service_id: input.base.service_id,
-    service_name: input.base.service_name,
-    original_message: input.base.original_message,
-    language_confirmed_at: input.base.language_confirmed_at,
-    whatsapp_onboarding_started: input.base.whatsapp_onboarding_started,
+    collecting_field: undefined,
+    previous_address_offered: true,
+    saved_area: input.area,
+    saved_pincode: input.pincode,
+    saved_address_line: input.addressLine,
+  };
+}
+
+/** Saved vs current area/pincode conflict. */
+export function buildAddressConsistencyContext(input: {
+  base: ConversationContext;
+  area: string;
+  pincode: string;
+  addressLine: string;
+}): ConversationContext {
+  return {
+    ...stripBookingContextFields(input.base),
+    ...preserveCollectedBookingProgress(input.base),
+    phase: "confirm_address_consistency",
+    collecting_field: undefined,
+    previous_address_offered: true,
     saved_area: input.area,
     saved_pincode: input.pincode,
     saved_address_line: input.addressLine,
@@ -130,12 +211,8 @@ export function buildAddressConfirmationContext(input: {
 export function buildDateSelectionContext(base: ConversationContext): ConversationContext {
   return {
     ...stripBookingContextFields(base),
+    ...preserveCollectedBookingProgress(base),
     phase: "date_selection",
-    service_id: base.service_id,
-    service_name: base.service_name,
-    original_message: base.original_message,
-    language_confirmed_at: base.language_confirmed_at,
-    whatsapp_onboarding_started: base.whatsapp_onboarding_started,
     collecting_field: undefined,
     awaiting_custom_date: false,
   };
@@ -158,14 +235,11 @@ export function buildSlotSelectionContext(
 ): ConversationContext {
   return {
     ...stripBookingContextFields(base),
+    ...preserveCollectedBookingProgress(base),
     phase: "slot_selection",
-    service_id: base.service_id,
-    service_name: base.service_name,
-    original_message: base.original_message,
-    language_confirmed_at: base.language_confirmed_at,
-    whatsapp_onboarding_started: base.whatsapp_onboarding_started,
     service_date: serviceDate,
     awaiting_custom_date: false,
+    collecting_field: undefined,
   };
 }
 
@@ -174,10 +248,19 @@ export function buildServiceMenuContext(
   language: CustomerPreferredLanguage,
   menu: ServiceMenuEntry[],
   whatsappOnboardingStarted?: boolean,
+  preserved?: Partial<ConversationContext>,
 ): ConversationContext {
   return {
     ...buildLanguageSelectedContext(language, whatsappOnboardingStarted ?? true),
+    ...preserveCollectedBookingProgress({
+      ...(preserved ?? {}),
+      service_menu: menu,
+    }),
+    language_confirmed_at:
+      preserved?.language_confirmed_at ?? new Date().toISOString(),
+    whatsapp_onboarding_started: whatsappOnboardingStarted ?? true,
     service_menu: menu,
+    phase: preserved?.service_id ? "booking" : CONVERSATION_PHASE_READY,
   };
 }
 
@@ -191,5 +274,17 @@ export function buildRateRejectContext(base: ConversationContext): ConversationC
 }
 
 export function hasValidBookingServiceContext(ctx: ConversationContext): boolean {
-  return Boolean(ctx.service_id && ctx.service_name);
+  return Boolean(ctx.service_id);
+}
+
+/** A newly extracted service must not inherit an old date/slot. */
+export function dropInheritedScheduleUnlessExtracted(
+  ctx: ConversationContext,
+  extracted: { serviceName?: string; dateIso?: string; slot?: unknown },
+): ConversationContext {
+  if (!extracted.serviceName) return ctx;
+  const next: ConversationContext = { ...ctx };
+  if (!extracted.dateIso) delete next.service_date;
+  if (!extracted.slot) delete next.preferred_time_slot;
+  return next;
 }

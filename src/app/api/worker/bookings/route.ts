@@ -1,15 +1,14 @@
 import { NextResponse } from "next/server";
 import { createSupabaseServiceClient } from "@/lib/supabase-server";
-import { getWorkerSessionFromRequest } from "@/lib/workers/auth";
+import { requireWorkerApiSession } from "@/lib/workers/auth";
 import { formatIsoAsDdMmYyyy } from "@/lib/whatsapp/slots";
 
 export async function GET(request: Request) {
   try {
     const supabase = createSupabaseServiceClient();
-    const workerId = await getWorkerSessionFromRequest(supabase, request);
-    if (!workerId) {
-      return NextResponse.json({ ok: false, error: "not_authenticated" }, { status: 401 });
-    }
+    const auth = await requireWorkerApiSession(supabase, request);
+    if (!auth.ok) return auth.response;
+    const workerId = auth.workerId;
 
     const { data: bookings } = await supabase
       .from("booking")

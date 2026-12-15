@@ -10,6 +10,10 @@ export interface CustomerCreateInput {
   pincode: string;
   address_line: string;
   landmark?: string | null;
+  flat_number?: string | null;
+  building_name?: string | null;
+  city?: string | null;
+  state?: string | null;
   alternate_mobile?: string | null;
   preferred_language?: CustomerPreferredLanguage;
   is_whatsapp_verified?: boolean;
@@ -140,6 +144,10 @@ export async function createCustomer(
     pincode: input.pincode.trim(),
     address_line: input.address_line.trim(),
     landmark: input.landmark?.trim() || null,
+    flat_number: input.flat_number?.trim() || null,
+    building_name: input.building_name?.trim() || null,
+    city: input.city?.trim() || null,
+    state: input.state?.trim() || null,
     alternate_mobile: input.alternate_mobile?.trim() || null,
     preferred_language: input.preferred_language ?? "mr",
     is_whatsapp_verified: input.is_whatsapp_verified ?? false,
@@ -182,6 +190,12 @@ export async function updateCustomer(
     payload.address_line = input.address_line.trim();
   if (input.landmark !== undefined)
     payload.landmark = input.landmark?.trim() || null;
+  if (input.flat_number !== undefined)
+    payload.flat_number = input.flat_number?.trim() || null;
+  if (input.building_name !== undefined)
+    payload.building_name = input.building_name?.trim() || null;
+  if (input.city !== undefined) payload.city = input.city?.trim() || null;
+  if (input.state !== undefined) payload.state = input.state?.trim() || null;
   if (input.alternate_mobile !== undefined)
     payload.alternate_mobile = input.alternate_mobile?.trim() || null;
   if (input.preferred_language !== undefined)

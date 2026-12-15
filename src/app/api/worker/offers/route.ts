@@ -1,19 +1,20 @@
 import { NextResponse } from "next/server";
 import { createSupabaseServiceClient } from "@/lib/supabase-server";
 import { getActiveRateCard } from "@/lib/bookings/rate-card";
-import { resolveServiceId } from "@/lib/workers/matching";
-import { getWorkerSessionFromRequest } from "@/lib/workers/auth";
+import { processExpiredWorkerOffers } from "@/lib/workers/batch-matching";
+import { isOfferPastExpiry, resolveServiceId } from "@/lib/workers/matching";
+import { requireWorkerApiSession } from "@/lib/workers/auth";
 import { formatIsoAsDdMmYyyy } from "@/lib/whatsapp/slots";
 
 export async function GET(request: Request) {
   try {
     const supabase = createSupabaseServiceClient();
-    const workerId = await getWorkerSessionFromRequest(supabase, request);
-    if (!workerId) {
-      return NextResponse.json({ ok: false, error: "not_authenticated" }, { status: 401 });
-    }
+    const auth = await requireWorkerApiSession(supabase, request);
+    if (!auth.ok) return auth.response;
+    const workerId = auth.workerId;
 
-    const now = new Date().toISOString();
+    await processExpiredWorkerOffers(supabase);
+
     const { data: offers } = await supabase
       .from("worker_service_offers")
       .select(
@@ -28,9 +29,23 @@ export async function GET(request: Request) {
     for (const offer of offers ?? []) {
       const { data: sr } = await supabase
         .from("service-request")
-        .select("service_type, area, service_date, preferred_time_slot")
+        .select(
+          "service_type, area, service_date, preferred_time_slot, customer_mobile, customer_id",
+        )
         .eq("id", offer.service_request_id)
         .maybeSingle();
+
+      let customer_contact: string | null = sr?.customer_mobile
+        ? String(sr.customer_mobile)
+        : null;
+      if (!customer_contact && sr?.customer_id) {
+        const { data: customer } = await supabase
+          .from("customers")
+          .select("mobile")
+          .eq("id", sr.customer_id)
+          .maybeSingle();
+        customer_contact = customer?.mobile ? String(customer.mobile) : null;
+      }
 
       let estimated_earning: number | null = null;
       if (sr?.service_type && sr.service_date) {
@@ -59,9 +74,11 @@ export async function GET(request: Request) {
           ? formatIsoAsDdMmYyyy(String(sr.service_date))
           : null,
         preferred_time_slot: sr?.preferred_time_slot ?? null,
+        customer_contact,
         estimated_earning,
         is_expired:
-          offer.status === "pending" && String(offer.expires_at) <= now,
+          offer.status === "expired" ||
+          (offer.status === "pending" && isOfferPastExpiry(String(offer.expires_at))),
       });
     }
 

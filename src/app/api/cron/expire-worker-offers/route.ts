@@ -1,15 +1,8 @@
 import { NextResponse } from "next/server";
 import { createSupabaseServiceClient } from "@/lib/supabase-server";
+import { verifyCronSecret } from "@/lib/cron/auth";
 import { processExpiredWorkerOffers } from "@/lib/workers/batch-matching";
 import { sendWorkerNotFoundMessages } from "@/lib/workers/customer-notify";
-
-function verifyCronSecret(request: Request): boolean {
-  const secret = process.env.CRON_SECRET?.trim();
-  if (!secret) return false;
-  const header = request.headers.get("authorization") ?? "";
-  const bearer = header.startsWith("Bearer ") ? header.slice(7).trim() : header.trim();
-  return bearer === secret;
-}
 
 export async function POST(request: Request) {
   if (!verifyCronSecret(request)) {

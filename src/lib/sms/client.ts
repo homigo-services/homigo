@@ -1,3 +1,9 @@
+import {
+  isProductionRuntime,
+  isSmsMockSendEnabled,
+  MOCK_SMS_PROVIDER_MESSAGE_ID,
+} from "@/lib/env/runtime";
+
 export type SmsProvider = "none" | "mock" | "twilio" | "msg91";
 
 export interface SmsSendResult {
@@ -7,12 +13,14 @@ export interface SmsSendResult {
   error?: string;
 }
 
-import { isSmsMockSendEnabled } from "@/lib/env/runtime";
-
 export function getSmsProvider(): SmsProvider {
-  const raw = (process.env.SMS_PROVIDER ?? "none").trim().toLowerCase();
-  if (raw === "mock" || raw === "twilio" || raw === "msg91") return raw;
   if (isSmsMockSendEnabled()) return "mock";
+  const raw = (process.env.SMS_PROVIDER ?? "none").trim().toLowerCase();
+  if (raw === "mock") {
+    // Never silently mock in production even if SMS_PROVIDER=mock is set.
+    return isProductionRuntime() ? "none" : "mock";
+  }
+  if (raw === "twilio" || raw === "msg91") return raw;
   return "none";
 }
 
@@ -83,9 +91,9 @@ async function sendViaMsg91(to: string, body: string): Promise<SmsSendResult> {
 export async function sendSmsText(to: string, body: string): Promise<SmsSendResult> {
   const provider = getSmsProvider();
 
-  if (provider === "mock" || (provider === "none" && isSmsMockSendEnabled())) {
-    console.log("[sms:mock]", { to: to.slice(-4), length: body.length });
-    return { ok: true, mocked: true, messageId: `sms_mock_${Date.now()}` };
+  if (provider === "mock" || isSmsMockSendEnabled()) {
+    console.log("[sms:mock]", { length: body.length, provider: "none" });
+    return { ok: true, mocked: true, messageId: MOCK_SMS_PROVIDER_MESSAGE_ID };
   }
 
   if (provider === "twilio") return sendViaTwilio(to, body);

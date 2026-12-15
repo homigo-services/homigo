@@ -7,7 +7,8 @@ export type WorkerLogEvent =
   | "WORKER-OFFER-ACCEPT"
   | "WORKER-OFFER-REJECT"
   | "WORKER-OFFER-EXPIRE"
-  | "WORKER-BATCH-ADVANCE";
+  | "WORKER-BATCH-ADVANCE"
+  | "ADMIN-OPS";
 
 export interface WorkerLogPayload {
   serviceRequestId?: string;

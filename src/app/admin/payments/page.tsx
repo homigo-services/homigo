@@ -32,7 +32,7 @@ export default function PaymentsPage() {
         amount: "₹500",
         commission: "₹100",
         payout: "₹400",
-        mode: "UPI",
+        mode: "Cash",
         status: "Completed",
         date: "29 Jul 2026",
       },
@@ -137,9 +137,7 @@ export default function PaymentsPage() {
   
               <select className="rounded-xl border px-5 py-3">
                 <option>All Modes</option>
-                <option>UPI</option>
                 <option>Cash</option>
-                <option>Card</option>
               </select>
   
               <select className="rounded-xl border px-5 py-3">

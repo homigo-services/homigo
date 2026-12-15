@@ -1,12 +1,81 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { MOCK_NOTIFICATION_MARKER, isMockProviderMessageId } from "@/lib/env/runtime";
 import { sendSmsText } from "@/lib/sms/client";
 import { sendWhatsAppText } from "@/lib/whatsapp/client";
 import { formatIsoAsDdMmYyyy } from "@/lib/whatsapp/slots";
 import type { CreatedOfferRecord } from "./offers";
 import { workerLog } from "./worker-log";
-import { workerOfferNotificationMessage, workerOfferSmsMessage } from "./worker-messages";
+import {
+  shortOfferReference,
+  workerOfferNotificationMessage,
+  workerOfferSmsMessage,
+} from "./worker-messages";
 
 type NotifyChannel = "app" | "whatsapp" | "sms";
+
+export function resolveWorkerNotificationLang(value?: string | null): "mr" | "hi" | "en" {
+  const lang = String(value ?? "").trim().toLowerCase();
+  if (lang === "mr" || lang === "hi" || lang === "en") return lang;
+  return "mr";
+}
+
+export function notificationStoreFieldsFromSend(result: {
+  ok: boolean;
+  mocked?: boolean;
+  messageId?: string;
+  error?: string;
+}): {
+  status: "sent" | "failed";
+  providerMessageId?: string;
+  errorMessage?: string;
+  mocked: boolean;
+} {
+  if (result.mocked) {
+    return {
+      status: "sent",
+      providerMessageId: result.messageId,
+      errorMessage: MOCK_NOTIFICATION_MARKER,
+      mocked: true,
+    };
+  }
+  return {
+    status: result.ok ? "sent" : "failed",
+    providerMessageId: result.messageId,
+    errorMessage: result.error,
+    mocked: false,
+  };
+}
+
+export function isMockNotificationRecord(row: {
+  provider_message_id?: string | null;
+  error_message?: string | null;
+  sent_at?: string | null;
+}): boolean {
+  return (
+    row.error_message === MOCK_NOTIFICATION_MARKER ||
+    isMockProviderMessageId(row.provider_message_id)
+  );
+}
+
+/** Skip resend only for genuine delivery, or a mock already recorded for this key. */
+export function shouldSkipNotificationResend(
+  existing:
+    | {
+        status?: string | null;
+        provider_message_id?: string | null;
+        error_message?: string | null;
+        sent_at?: string | null;
+      }
+    | null
+    | undefined,
+  next: { mocked?: boolean } = {},
+): boolean {
+  if (!existing) return false;
+  const mock = isMockNotificationRecord(existing);
+  if (existing.status === "sent" && !mock) return true;
+  if (mock && next.mocked) return true;
+  return false;
+}
 
 async function upsertNotificationRecord(
   supabase: SupabaseClient,
@@ -18,16 +87,23 @@ async function upsertNotificationRecord(
     status: "pending" | "sent" | "failed";
     providerMessageId?: string;
     errorMessage?: string;
+    mocked?: boolean;
   },
 ): Promise<void> {
   const now = new Date().toISOString();
   const { data: existing } = await supabase
     .from("notification_records")
-    .select("id, status")
+    .select("id, status, provider_message_id, error_message, sent_at")
     .eq("idempotency_key", input.idempotencyKey)
     .maybeSingle();
 
-  if (existing?.status === "sent") return;
+  if (
+    shouldSkipNotificationResend(existing, { mocked: input.mocked })
+  ) {
+    return;
+  }
+
+  const deliveredAt = input.status === "sent" && !input.mocked ? now : null;
 
   if (existing?.id) {
     await supabase
@@ -35,7 +111,7 @@ async function upsertNotificationRecord(
       .update({
         status: input.status,
         provider_message_id: input.providerMessageId ?? null,
-        sent_at: input.status === "sent" ? now : null,
+        sent_at: deliveredAt,
         failed_at: input.status === "failed" ? now : null,
         error_message: input.errorMessage ?? null,
         updated_at: now,
@@ -52,7 +128,7 @@ async function upsertNotificationRecord(
     status: input.status,
     idempotency_key: input.idempotencyKey,
     provider_message_id: input.providerMessageId ?? null,
-    sent_at: input.status === "sent" ? now : null,
+    sent_at: deliveredAt,
     failed_at: input.status === "failed" ? now : null,
     error_message: input.errorMessage ?? null,
     updated_at: now,
@@ -64,6 +140,7 @@ export interface OfferNotificationContext {
   area: string;
   serviceDate: string;
   preferredTimeSlot: string;
+  bookingReference?: string;
   workerEarning?: number;
 }
 
@@ -99,8 +176,13 @@ export async function notifyWorkerOffer(
     lang?: "mr" | "hi" | "en";
   },
 ): Promise<void> {
-  const lang = input.lang ?? "mr";
-  const waBody = workerOfferNotificationMessage(lang, input.context);
+  const lang = resolveWorkerNotificationLang(input.lang);
+  const context = {
+    ...input.context,
+    bookingReference:
+      input.context.bookingReference?.trim() || shortOfferReference(input.offerId),
+  };
+  const waBody = workerOfferNotificationMessage(lang, context);
 
   // App/in-app record (visible in worker PWA)
   const appKey = `offer:${input.offerId}:app`;
@@ -123,44 +205,48 @@ export async function notifyWorkerOffer(
   // WhatsApp
   const waKey = `offer:${input.offerId}:whatsapp`;
   const waResult = await sendWhatsAppText(input.workerMobile, waBody);
+  const waStore = notificationStoreFieldsFromSend(waResult);
   await upsertNotificationRecord(supabase, {
     offerId: input.offerId,
     workerId: input.workerId,
     channel: "whatsapp",
     idempotencyKey: waKey,
-    status: waResult.ok ? "sent" : "failed",
-    providerMessageId: waResult.messageId,
-    errorMessage: waResult.error,
+    status: waStore.status,
+    providerMessageId: waStore.providerMessageId,
+    errorMessage: waStore.errorMessage,
+    mocked: waStore.mocked,
   });
 
   workerLog("WORKER-NOTIFICATION", {
     offerId: input.offerId,
     workerId: input.workerId,
     channel: "whatsapp",
-    status: waResult.ok ? "sent" : "failed",
-    result: waResult.error,
+    status: waStore.mocked ? "mocked" : waStore.status,
+    result: waStore.mocked ? MOCK_NOTIFICATION_MARKER : waResult.error,
   });
 
   // SMS
-  const smsBody = workerOfferSmsMessage(input.context);
+  const smsBody = workerOfferSmsMessage(context);
   const smsKey = `offer:${input.offerId}:sms`;
   const smsResult = await sendSmsText(input.workerMobile, smsBody);
+  const smsStore = notificationStoreFieldsFromSend(smsResult);
   await upsertNotificationRecord(supabase, {
     offerId: input.offerId,
     workerId: input.workerId,
     channel: "sms",
     idempotencyKey: smsKey,
-    status: smsResult.ok ? "sent" : "failed",
-    providerMessageId: smsResult.messageId,
-    errorMessage: smsResult.error,
+    status: smsStore.status,
+    providerMessageId: smsStore.providerMessageId,
+    errorMessage: smsStore.errorMessage,
+    mocked: smsStore.mocked,
   });
 
   workerLog("WORKER-NOTIFICATION", {
     offerId: input.offerId,
     workerId: input.workerId,
     channel: "sms",
-    status: smsResult.ok ? "sent" : "failed",
-    result: smsResult.error,
+    status: smsStore.mocked ? "mocked" : smsStore.status,
+    result: smsStore.mocked ? MOCK_NOTIFICATION_MARKER : smsResult.error,
   });
 }
 
@@ -185,7 +271,7 @@ export async function notifyWorkersForOffers(
       String(w.id),
       {
         mobile: String(w.mobile_number ?? ""),
-        lang: (String(w.preferred_language ?? "mr") as "mr" | "hi" | "en") || "mr",
+        lang: resolveWorkerNotificationLang(w.preferred_language),
       },
     ]),
   );

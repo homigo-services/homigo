@@ -1,8 +1,7 @@
 import { NextResponse } from "next/server";
 import { createSupabaseServerClient } from "@/lib/supabase-server";
 import {
-  unauthorizedAdminResponse,
-  verifyAdminApiRequest,
+  requireAdminApiAccess,
 } from "@/lib/workers/api-auth";
 import { updateWorkerDocumentVerification } from "@/lib/workers/documents";
 import { mapWorkerError } from "@/lib/workers/errors";
@@ -12,9 +11,8 @@ interface RouteContext {
 }
 
 export async function PATCH(request: Request, context: RouteContext) {
-  if (!verifyAdminApiRequest(request)) {
-    return unauthorizedAdminResponse();
-  }
+  const denied = await requireAdminApiAccess(request);
+  if (denied) return denied;
 
   try {
     const { documentId } = await context.params;

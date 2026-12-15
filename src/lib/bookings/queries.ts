@@ -1,6 +1,10 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Customer } from "@/lib/customers/types";
 import type { ServiceRequest } from "@/lib/service-requests/types";
+import {
+  resolveBookingLocationSnapshot,
+  type BookingLocationSnapshot,
+} from "./location-snapshot";
 import type {
   Booking,
   BookingStatus,
@@ -46,6 +50,11 @@ export interface BookingListItem {
   payment_status: PaymentStatus;
   booking_status: BookingStatus;
   Payment_mode: PaymentMode | null;
+  area: string;
+  pincode: string;
+  address: string;
+  created_at: string | null;
+  location_source: "service_request" | "customer_profile_fallback";
 }
 
 export interface BookingWorkerSummary {
@@ -61,6 +70,13 @@ export interface BookingDetail extends Booking {
   worker: BookingWorkerSummary | null;
   service_request: ServiceRequest | null;
   has_active_otp: boolean;
+  canonical_area: string;
+  canonical_pincode: string;
+  canonical_address: string;
+  canonical_flat_number: string | null;
+  canonical_building_name: string | null;
+  canonical_landmark: string | null;
+  location_source: BookingLocationSnapshot["source"];
 }
 
 function normalizeBooking(row: Record<string, unknown>): Booking {
@@ -72,6 +88,27 @@ function getWorkerName(row: Record<string, unknown>): string {
   return typeof fullName === "string" && fullName.trim()
     ? fullName.trim()
     : "Unassigned";
+}
+
+const IN_BATCH_SIZE = 80;
+
+async function selectByIds(
+  supabase: SupabaseClient,
+  table: string,
+  columns: string,
+  ids: string[],
+): Promise<{ data: Record<string, unknown>[]; error: string | null }> {
+  const unique = [...new Set(ids.filter((id) => id && id !== "null" && id !== "undefined"))];
+  if (unique.length === 0) return { data: [], error: null };
+
+  const rows: Record<string, unknown>[] = [];
+  for (let i = 0; i < unique.length; i += IN_BATCH_SIZE) {
+    const slice = unique.slice(i, i + IN_BATCH_SIZE);
+    const { data, error } = await supabase.from(table).select(columns).in("id", slice);
+    if (error) return { data: [], error: error.message };
+    rows.push(...((data ?? []) as unknown as Record<string, unknown>[]));
+  }
+  return { data: rows, error: null };
 }
 
 export async function listBookings(
@@ -102,39 +139,51 @@ export async function listBookings(
   }
 
   const rows = bookings ?? [];
-  const customerIds = [...new Set(rows.map((b) => String(b.customer_id)))];
-  const workerIds = [...new Set(rows.map((b) => String(b.worker_id)))];
-  const srIds = [...new Set(rows.map((b) => String(b.sevice_request_id)))];
+  const customerIds = rows.map((b) => String(b.customer_id));
+  const workerIds = rows.map((b) => String(b.worker_id));
+  const srIds = rows.map((b) => String(b.sevice_request_id));
 
   const [customersRes, workersRes, srRes] = await Promise.all([
-    customerIds.length
-      ? supabase.from("customers").select("id, name, mobile").in("id", customerIds)
-      : Promise.resolve({ data: [], error: null }),
-    workerIds.length
-      ? supabase
-          .from("workers")
-          .select('id, "Full name", mobile_number')
-          .in("id", workerIds)
-      : Promise.resolve({ data: [], error: null }),
-    srIds.length
-      ? supabase.from("service-request").select("id, service_type").in("id", srIds)
-      : Promise.resolve({ data: [], error: null }),
+    selectByIds(
+      supabase,
+      "customers",
+      "id, name, mobile, area, pincode, address_line",
+      customerIds,
+    ),
+    selectByIds(
+      supabase,
+      "workers",
+      'id, "Full name", mobile_number',
+      workerIds,
+    ),
+    selectByIds(
+      supabase,
+      "service-request",
+      "id, service_type, area, pincode, address, preferred_time_slot",
+      srIds,
+    ),
   ]);
 
   if (customersRes.error) {
-    return { data: [], error: customersRes.error.message };
+    return { data: [], error: customersRes.error };
   }
   if (workersRes.error) {
-    return { data: [], error: workersRes.error.message };
+    return { data: [], error: workersRes.error };
   }
   if (srRes.error) {
-    return { data: [], error: srRes.error.message };
+    return { data: [], error: srRes.error };
   }
 
   const customerMap = new Map(
     (customersRes.data ?? []).map((c) => [
       String(c.id),
-      { name: String(c.name), mobile: String(c.mobile) },
+      {
+        name: String(c.name),
+        mobile: String(c.mobile),
+        area: String(c.area ?? ""),
+        pincode: String(c.pincode ?? ""),
+        address: String(c.address_line ?? ""),
+      },
     ]),
   );
   const workerMap = new Map(
@@ -144,24 +193,55 @@ export async function listBookings(
     ]),
   );
   const srMap = new Map(
-    (srRes.data ?? []).map((sr) => [String(sr.id), String(sr.service_type)]),
+    (srRes.data ?? []).map((sr) => [
+      String(sr.id),
+      {
+        service_type: String(sr.service_type),
+        area: String(sr.area ?? ""),
+        pincode: String(sr.pincode ?? ""),
+        address: String(sr.address ?? ""),
+        preferred_time_slot: String(sr.preferred_time_slot ?? ""),
+      },
+    ]),
   );
 
   let items: BookingListItem[] = rows.map((row) => {
     const b = normalizeBooking(row as Record<string, unknown>);
     const customer = customerMap.get(b.customer_id);
+    const sr = srMap.get(b.sevice_request_id);
+    const snapshot = resolveBookingLocationSnapshot(
+      sr
+        ? ({
+            area: sr.area,
+            pincode: sr.pincode,
+            address: sr.address,
+          } as ServiceRequest)
+        : null,
+      customer
+        ? ({
+            area: customer.area,
+            pincode: customer.pincode,
+            address_line: customer.address,
+          } as Customer)
+        : null,
+    );
     return {
       id: b.id,
       customer_name: customer?.name ?? "Unknown",
       customer_mobile: customer?.mobile ?? "",
-      service_type: srMap.get(b.sevice_request_id) ?? "—",
+      service_type: sr?.service_type ?? "—",
       worker_name: workerMap.get(b.worker_id) ?? "Unassigned",
       service_date: b.service_date,
-      service_time_slot: b.service_time_slot,
+      service_time_slot: sr?.preferred_time_slot || b.service_time_slot,
       final_amount: Number(b.final_amount),
       payment_status: b.payment_status,
       booking_status: b.booking_status,
       Payment_mode: b.Payment_mode,
+      area: snapshot.area ?? "",
+      pincode: snapshot.pincode ?? "",
+      address: snapshot.address ?? "",
+      created_at: b.created_at,
+      location_source: snapshot.source,
     };
   });
 
@@ -172,7 +252,9 @@ export async function listBookings(
         b.id.toLowerCase().includes(term) ||
         b.customer_name.toLowerCase().includes(term) ||
         b.customer_mobile.includes(term) ||
-        b.service_type.toLowerCase().includes(term),
+        b.service_type.toLowerCase().includes(term) ||
+        b.area.toLowerCase().includes(term) ||
+        b.pincode.includes(term),
     );
   }
 
@@ -232,6 +314,7 @@ export async function getBookingById(
     : null;
 
   const { completion_otp_hash, ...safeBooking } = booking;
+  const snapshot = resolveBookingLocationSnapshot(service_request, customer);
 
   return {
     data: {
@@ -241,6 +324,13 @@ export async function getBookingById(
       worker,
       service_request,
       has_active_otp: Boolean(completion_otp_hash),
+      canonical_area: snapshot.area ?? "",
+      canonical_pincode: snapshot.pincode ?? "",
+      canonical_address: snapshot.address ?? "",
+      canonical_flat_number: snapshot.flat_number,
+      canonical_building_name: snapshot.building_name,
+      canonical_landmark: snapshot.landmark,
+      location_source: snapshot.source,
     },
     error: null,
     notFound: false,

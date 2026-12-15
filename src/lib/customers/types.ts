@@ -12,6 +12,10 @@ export interface Customer {
   address_line: string;
   created_at: string;
   landmark: string | null;
+  flat_number?: string | null;
+  building_name?: string | null;
+  city?: string | null;
+  state?: string | null;
   alternate_mobile: string | null;
   preferred_language: CustomerPreferredLanguage;
   is_whatsapp_verified: boolean;

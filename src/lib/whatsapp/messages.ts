@@ -1,15 +1,14 @@
 import type { CustomerPreferredLanguage } from "@/lib/customers/types";
 
-export const HOMIGO_WELCOME = `Welcome to Homigo! 🏠
-घरच्या कामांसाठी trusted professional book करण्यासाठी आम्ही इथे आहोत.`;
+export const HOMIGO_WELCOME = `Welcome to Homigo.
+Home services, in one message.`;
 
-export const LANGUAGE_SELECTION_PROMPT = `कृपया तुमची भाषा निवडा:
-
+export const LANGUAGE_SELECTION_PROMPT = `Please select your language:
 1. मराठी
 2. हिंदी
 3. English
 
-कृपया 1, 2 किंवा 3 पाठवा.`;
+Reply with 1, 2 or 3.`;
 
 /** First onboarding reply: Homigo welcome + language menu. */
 export const ONBOARDING_WELCOME_WITH_LANGUAGE = `${HOMIGO_WELCOME}
@@ -21,44 +20,35 @@ export const LANGUAGE_PROMPT = ONBOARDING_WELCOME_WITH_LANGUAGE;
 
 export const COMPLETED_BOOKING_NUDGE: Record<CustomerPreferredLanguage, string> = {
   en: "Your booking is complete. Send hi to book a new service.",
-  mr: "तुमची booking complete आहे. नवीन service साठी hi पाठवा.",
-  hi: "Aapki booking complete hai. Nayi service ke liye hi bhejen.",
+  mr: "तुमची बुकिंग पूर्ण झाली आहे. नवीन सेवेसाठी hi पाठवा.",
+  hi: "आपकी बुकिंग पूरी हो गई है। नई सेवा के लिए hi भेजें।",
 };
 
 export const LANGUAGE_CONFIRMATION: Record<
   CustomerPreferredLanguage,
   string
 > = {
-  mr: `छान! 😊
-तुमची preferred language मराठी म्हणून save केली आहे.
-
-आता मी तुम्हाला Homigo वर service booking करण्यासाठी मदत करतो.`,
-  en: `Great! 😊
-Your preferred language has been saved as English.
-
-I'll now help you book a Homigo service.`,
-  hi: `बहुत बढ़िया! 😊
-आपकी preferred language हिंदी के रूप में save कर दी गई है।
-
-अब मैं आपको Homigo service book करने में मदद करूंगा।`,
+  en: "Your language is set to English.",
+  mr: "तुमची भाषा मराठी निवडली आहे.",
+  hi: "आपकी भाषा हिंदी चुन ली गई है।",
 };
 
 export const RETURNING_GREETING: Record<CustomerPreferredLanguage, string> = {
-  mr: "नमस्कार! 👋 Homigo मध्ये परत स्वागत आहे. लवकरच service booking सुरू होईल.",
-  en: "Hello! 👋 Welcome back to Homigo. Service booking will begin shortly.",
-  hi: "नमस्ते! 👋 Homigo में वापस स्वागत है। जल्द ही service booking शुरू होगी।",
+  en: "Hello. Welcome back to Homigo.",
+  mr: "नमस्कार. Homigo मध्ये परत स्वागत आहे.",
+  hi: "नमस्ते. Homigo में वापस स्वागत है।",
 };
 
 export const READY_ACKNOWLEDGMENT: Record<CustomerPreferredLanguage, string> = {
-  mr: "धन्यवाद! Service booking लवकरच उपलब्ध होईल. कृपया थोडा वेळ थांबा.",
-  en: "Thank you! Service booking will be available soon. Please check back shortly.",
-  hi: "धन्यवाद! Service booking जल्द ही उपलब्ध होगी। कृपया थोड़ी देर बाद देखें।",
+  en: "Thank you. Service booking will continue shortly.",
+  mr: "धन्यवाद. सेवा बुकिंग लवकरच पुढे सुरू होईल.",
+  hi: "धन्यवाद. सेवा बुकिंग जल्द ही आगे बढ़ेगी।",
 };
 
 export const UNSUPPORTED_MESSAGE_TYPE =
   "Sorry, I can only read text messages right now. Please type your message.";
 
-export const INVALID_LANGUAGE_SELECTION = `कृपया भाषा निवडा:
+export const INVALID_LANGUAGE_SELECTION = `Please select a language:
 1 — मराठी
 2 — हिंदी
 3 — English`;
@@ -67,7 +57,12 @@ export const INVALID_LANGUAGE_SELECTION = `कृपया भाषा नि�
 export function parseLanguageSelection(
   text: string,
 ): CustomerPreferredLanguage | null {
-  const normalized = text.trim().toLowerCase();
+  const normalized = text
+    .trim()
+    .toLowerCase()
+    .replace(/^(option|choice)\s+/i, "")
+    .replace(/[.)\]]+$/g, "")
+    .trim();
 
   if (
     normalized === "1" ||

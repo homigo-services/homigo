@@ -1,7 +1,8 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { SESSION_EXPIRED_MESSAGE } from "@/lib/auth/session-config";
 
 export default function WorkerLoginPage() {
   const router = useRouter();
@@ -11,6 +12,13 @@ export default function WorkerLoginPage() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [devOtp, setDevOtp] = useState<string | null>(null);
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("expired") === "1") {
+      setError(SESSION_EXPIRED_MESSAGE);
+    }
+  }, []);
 
   async function requestOtp(e: React.FormEvent) {
     e.preventDefault();

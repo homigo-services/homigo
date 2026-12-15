@@ -1,7 +1,10 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { updateServiceRequestStatus } from "@/lib/service-requests/queries";
 import { WORKER_BATCH_SIZE } from "@/lib/whatsapp/homigo-services";
 import {
+  canAdvanceMatchingAfterExpiry,
   canCreateNextBatch,
+  expireDuePendingOffers,
   getBatchStatus,
   matchWorkersForServiceRequest,
   type BatchStatusSummary,
@@ -58,11 +61,12 @@ async function loadServiceRequestContext(
   serviceType?: string;
   area: string;
   pincode: string;
+  addressLine?: string;
   serviceId?: string;
 } | null> {
   const { data: sr } = await supabase
     .from("service-request")
-    .select("service_type, area, pincode")
+    .select("service_type, area, pincode, address")
     .eq("id", serviceRequestId)
     .maybeSingle();
 
@@ -72,6 +76,7 @@ async function loadServiceRequestContext(
     serviceType: sr.service_type ? String(sr.service_type) : undefined,
     area: String(sr.area ?? ""),
     pincode: String(sr.pincode ?? ""),
+    addressLine: sr.address ? String(sr.address) : undefined,
   };
 }
 
@@ -84,6 +89,7 @@ export async function startWorkerMatchingWithNotifications(
     serviceType?: string;
     area: string;
     pincode: string;
+    addressLine?: string | null;
   },
 ): Promise<BatchMatchingResult> {
   const { startWorkerMatchingBatch1 } = await import("./offers");
@@ -138,6 +144,7 @@ export async function startNextWorkerMatchingBatch(
       serviceType: ctx.serviceType,
       area: ctx.area,
       pincode: ctx.pincode,
+      addressLine: ctx.addressLine,
     });
   }
 
@@ -177,6 +184,7 @@ export async function startNextWorkerMatchingBatch(
     serviceType: ctx.serviceType,
     area: ctx.area,
     pincode: ctx.pincode,
+    addressLine: ctx.addressLine,
     excludeWorkerIds: excluded,
   });
 
@@ -199,10 +207,7 @@ export async function startNextWorkerMatchingBatch(
   }
 
   if (matched.workers.length === 0) {
-    await supabase
-      .from("service-request")
-      .update({ status: "worker_not_found", updated_at: new Date().toISOString() })
-      .eq("id", serviceRequestId);
+    await updateServiceRequestStatus(supabase, serviceRequestId, "worker_not_found");
 
     workerLog("WORKER-MATCHING", {
       serviceRequestId,
@@ -285,45 +290,20 @@ export async function processExpiredWorkerOffers(
   supabase: SupabaseClient,
 ): Promise<{ processed: number; advanced: number; errors: string[] }> {
   const now = new Date().toISOString();
-  const errors: string[] = [];
-  let processed = 0;
+  const expired = await expireDuePendingOffers(supabase, now);
+  const errors = [...expired.errors];
+  const processed = expired.processed;
   let advanced = 0;
 
-  const { data: pendingExpired, error } = await supabase
-    .from("worker_service_offers")
-    .select("id, service_request_id, batch_number, status")
-    .eq("status", "pending")
-    .lte("expires_at", now);
-
-  if (error) {
-    return { processed: 0, advanced: 0, errors: [error.message] };
-  }
-
-  const serviceRequestIds = new Set<string>();
-  for (const row of pendingExpired ?? []) {
-    const { error: updErr } = await supabase
-      .from("worker_service_offers")
-      .update({ status: "expired", updated_at: now })
-      .eq("id", row.id)
-      .eq("status", "pending");
-
-    if (updErr) {
-      errors.push(updErr.message);
-      continue;
-    }
-
-    processed += 1;
-    serviceRequestIds.add(String(row.service_request_id));
-
+  for (const srId of expired.serviceRequestIds) {
     workerLog("WORKER-OFFER-EXPIRE", {
-      offerId: String(row.id),
-      serviceRequestId: String(row.service_request_id),
-      batchNumber: Number(row.batch_number),
+      serviceRequestId: srId,
       status: "expired",
+      result: `processed=${processed}`,
     });
   }
 
-  for (const srId of serviceRequestIds) {
+  for (const srId of expired.serviceRequestIds) {
     const { data: accepted } = await supabase
       .from("worker_service_offers")
       .select("id")
@@ -341,6 +321,8 @@ export async function processExpiredWorkerOffers(
       .limit(1);
 
     if (stillPending && stillPending.length > 0) continue;
+
+    if (!(await canAdvanceMatchingAfterExpiry(supabase, srId))) continue;
 
     const result = await startNextWorkerMatchingBatch(supabase, srId);
     if (result.offers.length > 0 || result.noMoreWorkers) {

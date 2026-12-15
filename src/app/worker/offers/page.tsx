@@ -11,9 +11,22 @@ type Offer = {
   area: string | null;
   service_date: string | null;
   preferred_time_slot: string | null;
+  customer_contact: string | null;
   estimated_earning: number | null;
   is_expired: boolean;
 };
+
+function formatCustomerContact(mobile: string | null): string {
+  if (!mobile) return "—";
+  const digits = mobile.replace(/\D/g, "");
+  if (digits.length === 12 && digits.startsWith("91")) {
+    return `+91 ${digits.slice(2)}`;
+  }
+  if (digits.length === 10) {
+    return `+91 ${digits}`;
+  }
+  return mobile;
+}
 
 export default function WorkerOffersPage() {
   const [offers, setOffers] = useState<Offer[]>([]);
@@ -25,7 +38,7 @@ export default function WorkerOffersPage() {
     setLoading(true);
     const res = await fetch("/api/worker/offers", { credentials: "include" });
     if (res.status === 401) {
-      window.location.href = "/worker/login";
+      window.location.href = "/worker/login?expired=1";
       return;
     }
     const data = (await res.json()) as { ok?: boolean; offers?: Offer[]; error?: string };
@@ -138,6 +151,12 @@ export default function WorkerOffersPage() {
             </div>
 
             <dl className="mt-3 grid grid-cols-2 gap-2 text-sm">
+              <div className="col-span-2">
+                <dt className="text-zinc-500">Customer contact</dt>
+                <dd className="font-medium text-zinc-900">
+                  {formatCustomerContact(offer.customer_contact)}
+                </dd>
+              </div>
               <div>
                 <dt className="text-zinc-500">Date</dt>
                 <dd>{offer.service_date ?? "—"}</dd>

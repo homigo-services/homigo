@@ -8,10 +8,13 @@ import {
   formatBookingStatus,
   formatCurrency,
   formatDate,
+  formatDateTime,
   formatPaymentStatus,
   formatTimeSlot,
   shortBookingId,
 } from "@/lib/bookings/helpers";
+import { displayRecorded } from "@/lib/bookings/location-snapshot";
+import { formatLanguage } from "@/lib/customers/helpers";
 
 export default function BookingDetailsPage() {
   const params = useParams();
@@ -22,12 +25,14 @@ export default function BookingDetailsPage() {
   const [notes, setNotes] = useState("");
   const [savingNotes, setSavingNotes] = useState(false);
   const [noteMessage, setNoteMessage] = useState<string | null>(null);
+  const [actionBusy, setActionBusy] = useState<string | null>(null);
+  const [actionMessage, setActionMessage] = useState<string | null>(null);
 
   const fetchBooking = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
-      const res = await fetch(`/api/bookings/${id}`);
+      const res = await fetch(`/api/bookings/${id}`, { cache: "no-store" });
       const json = (await res.json()) as {
         success: boolean;
         message?: string;
@@ -69,6 +74,38 @@ export default function BookingDetailsPage() {
       setNoteMessage("Failed to save notes");
     }
     setSavingNotes(false);
+  }
+
+  async function runOps(action: string) {
+    setActionBusy(action);
+    setActionMessage(null);
+    try {
+      const res = await fetch("/api/admin/ops/recover", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action,
+          service_request_id: booking?.sevice_request_id,
+          booking_id: booking?.id,
+        }),
+      });
+      const json = (await res.json()) as {
+        ok?: boolean;
+        error?: string;
+        alreadyDone?: boolean;
+      };
+      setActionMessage(
+        json.ok
+          ? json.alreadyDone
+            ? "Already applied (idempotent)"
+            : "Action completed"
+          : json.error ?? "Action failed",
+      );
+      await fetchBooking();
+    } catch {
+      setActionMessage("Action failed");
+    }
+    setActionBusy(null);
   }
 
   if (loading) {
@@ -119,17 +156,26 @@ export default function BookingDetailsPage() {
           <h2 className="text-lg font-bold text-homigo-primary">Customer</h2>
           <div className="mt-4 space-y-3 text-sm">
             <p>
-              Name: <b>{customer?.name ?? "—"}</b>
+              Name: <b>{displayRecorded(customer?.name)}</b>
             </p>
-            <p>Mobile: {customer?.mobile ?? "—"}</p>
+            <p>Mobile: {displayRecorded(customer?.mobile)}</p>
+            <p>Language: {customer?.preferred_language ? formatLanguage(customer.preferred_language) : "Not recorded"}</p>
             <p>
-              Alternate mobile: {customer?.alternate_mobile ?? "—"}
+              Alternate mobile: {displayRecorded(customer?.alternate_mobile)}
+            </p>
+            <p className="text-xs text-slate-500">
+              Visit location is the booking snapshot
+              {booking.location_source === "service_request"
+                ? " (service request)"
+                : " (customer profile fallback — no request snapshot)"}
             </p>
             <p>
-              Area / Pincode: {customer?.area ?? "—"}, {customer?.pincode ?? "—"}
+              Area / Pincode: {displayRecorded(booking.canonical_area)}, {displayRecorded(booking.canonical_pincode)}
             </p>
-            <p>Address: {customer?.address_line ?? "—"}</p>
-            <p>Landmark: {customer?.landmark ?? "—"}</p>
+            <p>Complete address: {displayRecorded(booking.canonical_address)}</p>
+            <p>Flat: {displayRecorded(booking.canonical_flat_number)}</p>
+            <p>Building/Society: {displayRecorded(booking.canonical_building_name)}</p>
+            <p>Landmark: {displayRecorded(booking.canonical_landmark)}</p>
             {customer && (
               <Link
                 href={`/admin/customers/${customer.id}`}
@@ -149,6 +195,10 @@ export default function BookingDetailsPage() {
             <p>
               Service: <b>{sr?.service_type ?? "—"}</b>
             </p>
+            <p>
+              Area / Pincode: {displayRecorded(sr?.area)}, {displayRecorded(sr?.pincode)}
+            </p>
+            <p>Visit address: {displayRecorded(sr?.address)}</p>
             <p>Issue: {sr?.issue_type ?? "—"}</p>
             <p>Original message: {sr?.original_message ?? "—"}</p>
             <p>Date: {formatDate(sr?.service_date ?? booking.service_date)}</p>
@@ -175,11 +225,15 @@ export default function BookingDetailsPage() {
         <div className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
           <div>
             <p className="text-sm text-slate-500">Name</p>
-            <b>{worker?.name ?? "Unassigned"}</b>
+            <b>{worker?.name ? worker.name : "Not assigned"}</b>
           </div>
           <div>
             <p className="text-sm text-slate-500">Mobile</p>
-            <b>{worker?.mobile ?? "—"}</b>
+            <b>{worker ? displayRecorded(worker.mobile) : "Not assigned"}</b>
+          </div>
+          <div>
+            <p className="text-sm text-slate-500">Assignment status</p>
+            <b>{formatBookingStatus(booking.booking_status)}</b>
           </div>
           <div>
             <p className="text-sm text-slate-500">Rating</p>
@@ -214,6 +268,26 @@ export default function BookingDetailsPage() {
           <h2 className="text-lg font-bold text-homigo-primary">Payment</h2>
           <div className="mt-4 space-y-3 text-sm">
             <p>
+              Rate card sent:{" "}
+              <b>
+                {sr?.rate_card_sent == null
+                  ? "Not recorded"
+                  : sr.rate_card_sent
+                    ? "Yes"
+                    : "No"}
+              </b>
+            </p>
+            <p>
+              Rate card accepted:{" "}
+              <b>
+                {sr?.rate_card_accepted == null
+                  ? "Not recorded"
+                  : sr.rate_card_accepted
+                    ? "Yes"
+                    : "No"}
+              </b>
+            </p>
+            <p>
               Base amount: <b>{formatCurrency(booking.base_amount)}</b>
             </p>
             <p>Final amount: {formatCurrency(Number(booking.final_amount))}</p>
@@ -245,7 +319,7 @@ export default function BookingDetailsPage() {
         <dl className="mt-4 grid gap-3 text-sm sm:grid-cols-2">
           <div>
             <dt className="text-slate-500">Created</dt>
-            <dd>{formatDate(booking.created_at)}</dd>
+            <dd>{formatDateTime(booking.created_at)}</dd>
           </div>
           <div>
             <dt className="text-slate-500">Updated</dt>
@@ -260,6 +334,34 @@ export default function BookingDetailsPage() {
             <dd>{booking.worker_rating ?? "—"}</dd>
           </div>
         </dl>
+      </div>
+
+      <div className="rounded-2xl bg-white p-6 shadow-sm">
+        <h2 className="text-lg font-bold text-homigo-primary">Operations</h2>
+        <p className="mt-1 text-xs text-slate-500">
+          Authorized, idempotent recovery. Does not capture payment or create duplicate bookings.
+        </p>
+        <div className="mt-4 flex flex-wrap gap-2">
+          <button
+            type="button"
+            disabled={actionBusy !== null}
+            onClick={() => runOps("resend_booking_confirmation")}
+            className="rounded-lg bg-homigo-primary px-3 py-1.5 text-xs font-medium text-white disabled:opacity-50"
+          >
+            {actionBusy === "resend_booking_confirmation"
+              ? "Working…"
+              : "Resend customer confirmation"}
+          </button>
+          <button
+            type="button"
+            disabled={actionBusy !== null}
+            onClick={() => runOps("expire_pending_payments")}
+            className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-medium disabled:opacity-50"
+          >
+            {actionBusy === "expire_pending_payments" ? "Working…" : "Expire due payments"}
+          </button>
+        </div>
+        {actionMessage ? <p className="mt-2 text-xs text-slate-600">{actionMessage}</p> : null}
       </div>
 
       <div className="rounded-2xl bg-white p-6 shadow-sm">

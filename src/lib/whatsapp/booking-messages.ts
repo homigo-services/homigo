@@ -1,10 +1,15 @@
 import type { CustomerPreferredLanguage } from "@/lib/customers/types";
 import type { CalculatedBookingAmounts } from "@/lib/rate-cards/calculator";
+import { isCashOnlyPilotEnabled } from "@/lib/env/runtime";
 import { formatCurrency } from "@/lib/bookings/helpers";
 import {
   bookingDateOptions,
+  formatCustomerTimeSlotLabel,
   formatDisplayDate,
   formatIsoAsDdMmYyyy,
+  formatSlotDisplayLabel,
+  getAvailableSlotsForDate,
+  TIME_SLOTS,
 } from "./slots";
 import {
   homigoRateCardTitle,
@@ -16,46 +21,421 @@ import {
 export const GENERIC_ERROR: Record<CustomerPreferredLanguage, string> = {
   en: "Sorry, something went wrong. Please try again in a moment.",
   mr: "क्षमस्व, काहीतरी चूक झाली. कृपया थोड्या वेळाने पुन्हा प्रयत्न करा.",
-  hi: "क्षमा करें, कुछ गलत हो गया। कृपया थोड़ी देर बाद पुनः प्रयास करें।",
+  hi: "क्षमा करें, कुछ गलत हो गया। कृपया थोड़ी देर बाद फिर कोशिश करें।",
 };
 
 export const INVALID_SERVICE_SELECTION: Record<CustomerPreferredLanguage, string> = {
   en: "Invalid selection. Please reply with a number from the service list.",
-  mr: "चुकीची निवड. कृपया सेवा यादीतून क्रमांक निवडा.",
-  hi: "गलत चयन। कृपया सेवा सूची में से सही क्रमांक भेजें।",
+  mr: "चुकीची निवड. कृपया सेवा यादीतील क्रमांक पाठवा.",
+  hi: "गलत चयन। कृपया सेवा सूची में से क्रमांक भेजें।",
 };
 
 export const COLLECT_AREA: Record<CustomerPreferredLanguage, string> = {
-  en: "Please share your area or locality for this service:",
-  mr: "कृपया या सेवेसाठी तुमचा परिसर/भाग लिहा:",
-  hi: "कृपया इस सेवा के लिए अपना क्षेत्र/इलाका भेजें:",
+  en: "Please send your area or locality.",
+  mr: "कृपया तुमचा परिसर पाठवा.",
+  hi: "कृपया अपना इलाका भेजें।",
 };
 
 export const COLLECT_PINCODE: Record<CustomerPreferredLanguage, string> = {
-  en: "Please share your 6-digit pincode:",
-  mr: "कृपया तुमचा 6-अंकी पिनकोड लिहा:",
-  hi: "कृपया अपना 6-अंकी पिनकोड भेजें:",
+  en: "Please send the 6-digit pincode.",
+  mr: "कृपया ६ अंकी पिनकोड पाठवा.",
+  hi: "कृपया 6 अंकों का पिनकोड भेजें।",
 };
 
+export const COLLECT_AREA_AND_PINCODE: Record<CustomerPreferredLanguage, string> = {
+  en: "Please send your area and 6-digit pincode.\nExample: Palghar, 401404",
+  mr: "कृपया तुमचा परिसर आणि ६ अंकी पिनकोड पाठवा.\nउदाहरण: पालघर, 401404",
+  hi: "कृपया अपना इलाका और 6 अंकों का पिनकोड भेजें।\nउदाहरण: पालघर, 401404",
+};
+
+export const ASK_BROAD_AREA: Record<CustomerPreferredLanguage, string> = {
+  en: "Please send a more specific area, not the whole city.",
+  mr: "कृपया संपूर्ण शहराऐवजी अधिक स्पष्ट परिसर पाठवा.",
+  hi: "कृपया पूरे शहर की जगह अपना स्पष्ट इलाका भेजें।",
+};
+
+export const ASK_MISSING_PINCODE: Record<CustomerPreferredLanguage, string> = {
+  en: "Please add the 6-digit pincode to your address.",
+  mr: "कृपया पत्त्यात ६ अंकी पिनकोडही पाठवा.",
+  hi: "कृपया पते में 6 अंकों का पिनकोड भी भेजें।",
+};
+
+export const ASK_COMPLETE_ADDRESS: Record<CustomerPreferredLanguage, string> = {
+  en: "Please send your complete service address: flat or house number, building or society, area and 6-digit pincode.",
+  mr: "कृपया पूर्ण सेवा पत्ता पाठवा: फ्लॅट किंवा घर क्रमांक, इमारत किंवा सोसायटी, परिसर आणि ६ अंकी पिनकोड.",
+  hi: "कृपया पूरा सेवा पता भेजें: फ्लैट या घर नंबर, बिल्डिंग या सोसाइटी, इलाका और 6 अंकों का पिनकोड।",
+};
+
+export const ASK_COMPLETE_ADDRESS_SHORT: Record<CustomerPreferredLanguage, string> = {
+  en: "Please send your complete address with area and 6-digit pincode.",
+  mr: "कृपया परिसर आणि ६ अंकी पिनकोडासह पूर्ण पत्ता पाठवा.",
+  hi: "कृपया इलाके और 6 अंकों के पिनकोड के साथ पूरा पता भेजें।",
+};
+
+export const SAVED_ADDRESS_MISSING_PIN: Record<CustomerPreferredLanguage, string> = {
+  en: "Your saved address is missing the pincode. Please send the 6-digit pincode.",
+  mr: "जतन केलेल्या पत्त्यात पिनकोड नाही. कृपया ६ अंकी पिनकोड पाठवा.",
+  hi: "सहेजे हुए पते में पिनकोड नहीं है। कृपया 6 अंकों का पिनकोड भेजें।",
+};
+
+export const SAVED_ADDRESS_BROAD_AREA: Record<CustomerPreferredLanguage, string> = {
+  en: "Your saved address needs a more specific locality. Please send your area.",
+  mr: "जतन केलेल्या पत्त्यात अधिक स्पष्ट परिसर हवा आहे. कृपया तुमचा परिसर पाठवा.",
+  hi: "सहेजे हुए पते में और स्पष्ट इलाका चाहिए। कृपया अपना इलाका भेजें।",
+};
+
+export const ASK_FLAT_AND_BUILDING: Record<CustomerPreferredLanguage, string> = {
+  en: "Please send your flat or house number and building or society name.",
+  mr: "कृपया फ्लॅट किंवा घर क्रमांक आणि इमारत किंवा सोसायटीचे नाव पाठवा.",
+  hi: "कृपया फ्लैट या घर नंबर और बिल्डिंग या सोसाइटी का नाम भेजें।",
+};
+
+export function ackFlatCaptured(
+  lang: CustomerPreferredLanguage,
+  flat: string,
+): string {
+  const templates = {
+    en: `Flat or house number ${flat} saved. Please send the building or society name.`,
+    mr: `फ्लॅट किंवा घर क्रमांक ${flat} नोंदवला. कृपया इमारत किंवा सोसायटीचे नाव पाठवा.`,
+    hi: `फ्लैट या घर नंबर ${flat} सहेज लिया है। कृपया बिल्डिंग या सोसाइटी का नाम भेजें।`,
+  };
+  return templates[lang];
+}
+
+export function ackFlatNoted(lang: CustomerPreferredLanguage, flat: string): string {
+  const templates = {
+    en: `Flat or house number ${flat} saved.`,
+    mr: `फ्लॅट किंवा घर क्रमांक ${flat} नोंदवला.`,
+    hi: `फ्लैट या घर नंबर ${flat} सहेज लिया है।`,
+  };
+  return templates[lang];
+}
+
+export function ackBuildingNoted(
+  lang: CustomerPreferredLanguage,
+  building: string,
+): string {
+  const templates = {
+    en: `${building} saved as the building or society.`,
+    mr: `इमारत किंवा सोसायटी ${building} नोंदवली.`,
+    hi: `बिल्डिंग या सोसाइटी ${building} सहेज ली है।`,
+  };
+  return templates[lang];
+}
+
+export function ackBuildingComplete(
+  lang: CustomerPreferredLanguage,
+  building: string,
+): string {
+  const templates = {
+    en: `${building} saved as the building or society. The address is complete.`,
+    mr: `इमारत किंवा सोसायटी ${building} नोंदवली. पत्ता पूर्ण आहे.`,
+    hi: `बिल्डिंग या सोसाइटी ${building} सहेज ली है। पता पूरा है।`,
+  };
+  return templates[lang];
+}
+
+export function ackBuildingCaptured(
+  lang: CustomerPreferredLanguage,
+  building: string,
+): string {
+  const templates = {
+    en: `Building or society ${building} saved. Please send the flat or house number.`,
+    mr: `इमारत किंवा सोसायटी ${building} नोंदवली. कृपया फ्लॅट किंवा घर क्रमांक पाठवा.`,
+    hi: `बिल्डिंग या सोसाइटी ${building} सहेज ली है। कृपया फ्लैट या घर नंबर भेजें।`,
+  };
+  return templates[lang];
+}
+
+export function ackAreaCaptured(lang: CustomerPreferredLanguage, area: string): string {
+  const templates = {
+    en: `${area} saved. Please send the 6-digit pincode.`,
+    mr: `${area} नोंदवला. कृपया ६ अंकी पिनकोड पाठवा.`,
+    hi: `${area} सहेज लिया है। कृपया 6 अंकों का पिनकोड भेजें।`,
+  };
+  return templates[lang];
+}
+
+export function ackPincodeCaptured(
+  lang: CustomerPreferredLanguage,
+  pincode: string,
+): string {
+  const templates = {
+    en: `Pincode ${pincode} saved. Please send your area.`,
+    mr: `पिनकोड ${pincode} नोंदवला. कृपया तुमचा परिसर पाठवा.`,
+    hi: `पिनकोड ${pincode} सहेज लिया है। कृपया अपना इलाका भेजें।`,
+  };
+  return templates[lang];
+}
+
+export function ackAreaAndPincodeCaptured(
+  lang: CustomerPreferredLanguage,
+  area: string,
+  pincode: string,
+): string {
+  const templates = {
+    en: `${area} and pincode ${pincode} saved. Please send your flat or house number and building or society name.`,
+    mr: `${area} आणि पिनकोड ${pincode} नोंदवला. कृपया फ्लॅट किंवा घर क्रमांक आणि इमारत किंवा सोसायटीचे नाव पाठवा.`,
+    hi: `${area} और पिनकोड ${pincode} सहेज लिया है। कृपया फ्लैट या घर नंबर और बिल्डिंग या सोसाइटी का नाम भेजें।`,
+  };
+  return templates[lang];
+}
+
+export function ackLocationAskBuildingOnly(
+  lang: CustomerPreferredLanguage,
+  area: string,
+  pincode: string,
+): string {
+  const templates = {
+    en: `${area} and pincode ${pincode} saved. Please send the building or society name.`,
+    mr: `${area} आणि पिनकोड ${pincode} नोंदवला. कृपया इमारत किंवा सोसायटीचे नाव पाठवा.`,
+    hi: `${area} और पिनकोड ${pincode} सहेज लिया है। कृपया बिल्डिंग या सोसाइटी का नाम भेजें।`,
+  };
+  return templates[lang];
+}
+
+export function ackLocationAskFlatOnly(
+  lang: CustomerPreferredLanguage,
+  area: string,
+  pincode: string,
+): string {
+  const templates = {
+    en: `${area} and pincode ${pincode} saved. Please send only the flat or house number.`,
+    mr: `${area} आणि पिनकोड ${pincode} नोंदवला. कृपया फक्त फ्लॅट किंवा घर क्रमांक पाठवा.`,
+    hi: `${area} और पिनकोड ${pincode} सहेज लिया है। कृपया केवल फ्लैट या घर नंबर भेजें।`,
+  };
+  return templates[lang];
+}
+
+export function ackServiceCaptured(
+  lang: CustomerPreferredLanguage,
+  serviceName: string,
+): string {
+  const templates = {
+    en: `We will book ${serviceName}.`,
+    mr: `आम्ही ${serviceName} ची बुकिंग करू.`,
+    hi: `हम ${serviceName} की बुकिंग करेंगे।`,
+  };
+  return templates[lang];
+}
+
+export function ackScheduleNoted(lang: CustomerPreferredLanguage): string {
+  const templates = {
+    en: "The date and time have been noted.",
+    mr: "तारीख आणि वेळ नोंदवली आहे.",
+    hi: "तारीख और समय दर्ज कर लिया है।",
+  };
+  return templates[lang];
+}
+
+export const ASK_BUILDING_ONLY: Record<CustomerPreferredLanguage, string> = {
+  en: "Please send the building or society name to complete the address.",
+  mr: "पत्ता पूर्ण करण्यासाठी इमारत किंवा सोसायटीचे नाव पाठवा.",
+  hi: "पता पूरा करने के लिए बिल्डिंग या सोसाइटी का नाम भेजें।",
+};
+
+export const ASK_FLAT_ONLY: Record<CustomerPreferredLanguage, string> = {
+  en: "Please send the flat or house number as well.",
+  mr: "कृपया फ्लॅट किंवा घर क्रमांकही पाठवा.",
+  hi: "कृपया फ्लैट या घर नंबर भी भेजें।",
+};
+
+export function askVisitDetailsKnown(
+  lang: CustomerPreferredLanguage,
+  area: string,
+  pincode: string,
+): string {
+  const templates = {
+    en: `${area} and pincode ${pincode} are noted. Please send your flat or house number and building or society name.`,
+    mr: `${area} आणि पिनकोड ${pincode} नोंदवला आहे. कृपया फ्लॅट किंवा घर क्रमांक आणि इमारत किंवा सोसायटीचे नाव पाठवा.`,
+    hi: `${area} और पिनकोड ${pincode} दर्ज हो गया है। कृपया फ्लैट या घर नंबर और बिल्डिंग या सोसाइटी का नाम भेजें।`,
+  };
+  return templates[lang];
+}
+
+export function askBuildingKnown(
+  lang: CustomerPreferredLanguage,
+  area: string,
+  pincode: string,
+): string {
+  const templates = {
+    en: `${area} and pincode ${pincode} are noted. Please send the building or society name.`,
+    mr: `${area} आणि पिनकोड ${pincode} नोंदवला आहे. कृपया इमारत किंवा सोसायटीचे नाव पाठवा.`,
+    hi: `${area} और पिनकोड ${pincode} दर्ज हो गया है। कृपया बिल्डिंग या सोसाइटी का नाम भेजें।`,
+  };
+  return templates[lang];
+}
+
+export function updatedLocationAck(
+  lang: CustomerPreferredLanguage,
+  area: string,
+  pincode?: string,
+): string {
+  if (pincode) {
+    const both = {
+      en: `Location updated to ${area} and pincode ${pincode}.`,
+      mr: `परिसर ${area} आणि पिनकोड ${pincode} असा अद्ययावत केला आहे.`,
+      hi: `इलाका ${area} और पिनकोड ${pincode} बदल दिया है।`,
+    };
+    return both[lang];
+  }
+  const areaOnly = {
+    en: `Location updated to ${area}.`,
+    mr: `परिसर ${area} असा अद्ययावत केला आहे.`,
+    hi: `इलाका ${area} बदल दिया है।`,
+  };
+  return areaOnly[lang];
+}
+
 export const COLLECT_ADDRESS: Record<CustomerPreferredLanguage, string> = {
-  en: "Please share your full address for the service visit:",
-  mr: "कृपया सेवेसाठी तुमचा पूर्ण पत्ता लिहा:",
-  hi: "कृपया सेवा के लिए अपना पूरा पता भेजें:",
+  en: "Area and pincode are saved. Please send your flat or house number and building or society name.",
+  mr: "परिसर आणि पिनकोड नोंदवले आहेत. कृपया फ्लॅट किंवा घर क्रमांक आणि इमारत किंवा सोसायटीचे नाव पाठवा.",
+  hi: "इलाका और पिनकोड सहेज लिया है। कृपया फ्लैट या घर नंबर और बिल्डिंग या सोसाइटी का नाम भेजें।",
+};
+
+export const ASK_PREVIOUS_ADDRESS: Record<CustomerPreferredLanguage, string> = {
+  en: "Should I use your previous address?\n\n1 - Yes\n2 - No",
+  mr: "तुमचा मागील पत्ता वापरायचा का?\n\n1 - हो\n2 - नाही",
+  hi: "क्या आपका पिछला पता इस्तेमाल करूँ?\n\n1 - हाँ\n2 - नहीं",
+};
+
+export const ASK_NEW_COMPLETE_ADDRESS: Record<CustomerPreferredLanguage, string> = {
+  en: "Please send your complete new address with flat or house number, building or society, area and 6-digit pincode.",
+  mr: "कृपया नवीन पूर्ण पत्ता पाठवा: फ्लॅट किंवा घर क्रमांक, इमारत किंवा सोसायटी, परिसर आणि ६ अंकी पिनकोड.",
+  hi: "कृपया नया पूरा पता भेजें: फ्लैट या घर नंबर, बिल्डिंग या सोसाइटी, इलाका और 6 अंकों का पिनकोड।",
+};
+
+export const SAVED_ADDRESS_INCOMPLETE: Record<CustomerPreferredLanguage, string> = {
+  en: "Your previous address is incomplete. Please send the complete address, area and 6-digit pincode.",
+  mr: "तुमचा मागील पत्ता अपूर्ण आहे. कृपया पूर्ण पत्ता, परिसर आणि ६ अंकी पिनकोड पाठवा.",
+  hi: "आपका पिछला पता अधूरा है। कृपया पूरा पता, इलाका और 6 अंकों का पिनकोड भेजें।",
+};
+
+export const ASK_ALMOST_COMPLETE: Record<CustomerPreferredLanguage, string> = {
+  en: "The address is almost complete. Please send the area and 6-digit pincode.",
+  mr: "पत्ता जवळपास पूर्ण आहे. कृपया परिसर आणि ६ अंकी पिनकोड पाठवा.",
+  hi: "पता लगभग पूरा है। कृपया इलाका और 6 अंकों का पिनकोड भेजें।",
 };
 
 export const INVALID_PINCODE: Record<CustomerPreferredLanguage, string> = {
-  en: "Please enter a valid 6-digit pincode.",
-  mr: "कृपया वैध 6-अंकी पिनकोड लिहा.",
-  hi: "कृपया मान्य 6-अंकी पिनकोड दर्ज करें।",
+  en: "That is not a valid 6-digit pincode. Please send a 6-digit pincode.\nExample: 401404",
+  mr: "हा योग्य ६ अंकी पिनकोड नाही. कृपया ६ अंकी पिनकोड पाठवा.\nउदाहरण: 401404",
+  hi: "यह सही 6 अंकों का पिनकोड नहीं है। कृपया 6 अंकों का पिनकोड भेजें।\nउदाहरण: 401404",
 };
 
+export const NOT_MAHARASHTRA_PINCODE: Record<CustomerPreferredLanguage, string> = {
+  en: "Sorry, we have not started our services in your area yet. We will be available soon. Thank you.",
+  hi: "क्षमा करें, हमने अभी आपके क्षेत्र में अपनी सेवाएं शुरू नहीं की हैं। हम जल्द ही उपलब्ध होंगे। धन्यवाद।",
+  mr: "क्षमस्व, आम्ही अजून तुमच्या परिसरात सेवा सुरू केलेली नाही. आम्ही लवकरच सेवा सुरू करू. धन्यवाद.",
+};
+
+export const SERVICE_AREA_UNAVAILABLE: Record<CustomerPreferredLanguage, string> = {
+  en: "Sorry, we have not started our services in your area yet. We will be available soon. Thank you.",
+  hi: "क्षमा करें, हमने अभी आपके क्षेत्र में अपनी सेवाएं शुरू नहीं की हैं। हम जल्द ही उपलब्ध होंगे। धन्यवाद।",
+  mr: "क्षमस्व, आम्ही अजून तुमच्या परिसरात सेवा सुरू केलेली नाही. आम्ही लवकरच सेवा सुरू करू. धन्यवाद.",
+};
+
+export const OUT_OF_SERVICE_RECOVERY: Record<CustomerPreferredLanguage, string> = {
+  en: "The previous location is outside our service area. Please send a new service address, area or 6-digit pincode if you want to continue.",
+  hi: "पिछला स्थान हमारे सेवा क्षेत्र से बाहर है। जारी रखने के लिए कृपया नया सेवा पता, इलाका या 6 अंकों का पिनकोड भेजें।",
+  mr: "मागील परिसर आमच्या सेवा क्षेत्राबाहेर आहे. पुढे जाण्यासाठी कृपया नवीन सेवा पत्ता, परिसर किंवा ६ अंकी पिनकोड पाठवा.",
+};
+
+export const ASK_SERVICE_LOCATION: Record<CustomerPreferredLanguage, string> = {
+  en: "Please send your service address, area or 6-digit pincode.",
+  hi: "कृपया अपना सेवा पता, इलाका या 6 अंकों का पिनकोड भेजें।",
+  mr: "कृपया तुमचा सेवा पत्ता, परिसर किंवा ६ अंकी पिनकोड पाठवा.",
+};
+
+export const PINCODE_AREA_MISMATCH: Record<CustomerPreferredLanguage, string> = {
+  en: "That area and pincode do not match. Please send the correct area and its 6-digit pincode.\nExample: Palghar 401404",
+  mr: "हा परिसर आणि पिनकोड जुळत नाहीत. कृपया योग्य परिसर आणि त्याचा ६ अंकी पिनकोड पाठवा.\nउदाहरण: पालघर 401404",
+  hi: "यह इलाका और पिनकोड मेल नहीं खाते। कृपया सही इलाका और उसका 6 अंकों का पिनकोड भेजें।\nउदाहरण: पालघर 401404",
+};
+
+export const ACK_LOCATION: Record<CustomerPreferredLanguage, string> = {
+  en: "Your location details are saved.",
+  mr: "तुमचा परिसर नोंदवला आहे.",
+  hi: "आपका इलाका दर्ज हो गया है।",
+};
+
+export const ACK_ADDRESS: Record<CustomerPreferredLanguage, string> = {
+  en: "The address is complete. We will continue the booking.",
+  mr: "पत्ता पूर्ण आहे. बुकिंग पुढे नेतो.",
+  hi: "पता पूरा है। बुकिंग आगे बढ़ाते हैं।",
+};
+
+export const ACK_OUT_OF_ORDER: Record<CustomerPreferredLanguage, string> = {
+  en: "I can help with that.",
+  mr: "मी यात मदत करेन.",
+  hi: "मैं इसमें मदद करूँगा।",
+};
+
+export const ACK_NOTED: Record<CustomerPreferredLanguage, string> = {
+  en: "Noted.",
+  mr: "नोंदवले.",
+  hi: "दर्ज कर लिया।",
+};
+
+export function updatedPincodeAck(
+  lang: CustomerPreferredLanguage,
+  pincode: string,
+): string {
+  const templates = {
+    en: `Pincode updated to ${pincode}.`,
+    mr: `पिनकोड ${pincode} ने अद्ययावत केला आहे.`,
+    hi: `पिनकोड ${pincode} बदल दिया है।`,
+  };
+  return templates[lang];
+}
+
+export const NO_SLOTS_TODAY: Record<CustomerPreferredLanguage, string> = {
+  en: "No time slots are available for today. Please choose another date.",
+  mr: "आज कोणतेही वेळ स्लॉट उपलब्ध नाहीत. कृपया दुसरी तारीख निवडा.",
+  hi: "आज कोई समय स्लॉट उपलब्ध नहीं है। कृपया दूसरी तारीख चुनें।",
+};
+
+export const SLOT_EXPIRED: Record<CustomerPreferredLanguage, string> = {
+  en: "That time slot has already started or passed. Please choose another slot.",
+  mr: "हा वेळ स्लॉट आधीच सुरू झाला आहे किंवा संपला आहे. कृपया दुसरा स्लॉट निवडा.",
+  hi: "वह समय स्लॉट पहले ही शुरू हो चुका है या समाप्त हो गया है। कृपया दूसरा स्लॉट चुनें।",
+};
+
+export const BOOKING_SLOT_EXPIRED: Record<CustomerPreferredLanguage, string> = {
+  en: "This booking time is no longer available. Please select a new date and time slot.",
+  mr: "ही बुकिंग वेळ आता उपलब्ध नाही. कृपया नवीन तारीख आणि वेळ स्लॉट निवडा.",
+  hi: "यह बुकिंग समय अब उपलब्ध नहीं है। कृपया नई तारीख और समय स्लॉट चुनें।",
+};
+
+export function selectedSlotPassedMessage(
+  lang: CustomerPreferredLanguage,
+  slotValue?: string | null,
+): string {
+  const label = formatCustomerTimeSlotLabel(slotValue, lang);
+  if (!slotValue?.trim() || label === "—") return SLOT_EXPIRED[lang];
+  const templates: Record<CustomerPreferredLanguage, string> = {
+    en: `Your selected ${label} slot has already passed.\nPlease choose a new available time.`,
+    mr: `तुमचा निवडलेला ${label} स्लॉट आता निघून गेला आहे.\nकृपया नवीन उपलब्ध वेळ निवडा.`,
+    hi: `आपका चुना हुआ ${label} स्लॉट अब निकल चुका है।\nकृपया नया उपलब्ध समय चुनें।`,
+  };
+  return templates[lang];
+}
+
+export function selectedDatePassedMessage(lang: CustomerPreferredLanguage): string {
+  return {
+    en: "Your previously selected date has already passed.\nPlease choose a new date.",
+    mr: "तुमची आधी निवडलेली तारीख आता निघून गेली आहे.\nकृपया नवीन तारीख निवडा.",
+    hi: "आपकी पहले चुनी तारीख अब निकल चुकी है।\nकृपया नई तारीख चुनें।",
+  }[lang];
+}
+
 export function dateSelectionPrompt(lang: CustomerPreferredLanguage): string {
-  const options = bookingDateOptions();
+  const options = bookingDateOptions(new Date(), lang);
   const lines = options.map((o) => `${o.index}. ${o.label}`);
 
   const templates = {
-    mr: `आपल्या सेवेसाठीची तारीख निवडा:\n\n${lines.join("\n")}\n\nकृपया पर्याय क्रमांक निवडा.`,
-    hi: `अपनी सेवा के लिए तारीख चुनें:\n\n${lines.join("\n")}\n\nकृपया विकल्प क्रमांक चुनें।`,
+    mr: `सेवेसाठी तारीख निवडा:\n\n${lines.join("\n")}\n\nकृपया पर्याय क्रमांक पाठवा.`,
+    hi: `सेवा के लिए तारीख चुनें:\n\n${lines.join("\n")}\n\nकृपया विकल्प क्रमांक भेजें।`,
     en: `Please select the date for your service:\n\n${lines.join("\n")}\n\nPlease reply with the option number.`,
   };
 
@@ -70,119 +450,290 @@ export const INVALID_DATE: Record<CustomerPreferredLanguage, string> = {
 
 export const CUSTOM_DATE_INSTRUCTION: Record<CustomerPreferredLanguage, string> = {
   en: `Please send the date in DD-MM-YYYY format (for example: ${formatIsoAsDdMmYyyy(bookingDateOptions()[0]?.iso ?? "01-01-2026")}).\nBookings are available for the next 7 days only.`,
-  mr: `कृपया तारीख DD-MM-YYYY या स्वरूपात पाठवा.\nफक्त पुढील 7 दिवसांसाठी booking उपलब्ध आहे.`,
+  mr: `कृपया तारीख DD-MM-YYYY या स्वरूपात पाठवा.\nबुकिंग फक्त पुढील 7 दिवसांसाठी उपलब्ध आहे.`,
   hi: `कृपया तारीख DD-MM-YYYY प्रारूप में भेजें।\nबुकिंग केवल अगले 7 दिनों के लिए उपलब्ध है।`,
 };
 
 export function savedAddressConfirmationMessage(
   lang: CustomerPreferredLanguage,
-  input: { area: string; pincode: string; addressLine: string },
+  _input?: { area: string; pincode: string; addressLine: string },
+): string {
+  return ASK_PREVIOUS_ADDRESS[lang];
+}
+
+export function addressConsistencyMessage(
+  lang: CustomerPreferredLanguage,
+  input: { savedArea: string; currentArea: string; currentPincode: string },
 ): string {
   const templates = {
-    mr: `तुमचा सेवेसाठीचा पत्ता:
-
-📍 परिसर: ${input.area}
-📮 पिनकोड: ${input.pincode}
-🏠 पत्ता: ${input.addressLine}
-
-हा पत्ता वापरायचा आहे का?
-1 — हो, हा पत्ता वापरा
-2 — नाही, नवीन पत्ता द्या`,
-    hi: `आपकी सेवा का पता:
-
-📍 क्षेत्र: ${input.area}
-📮 पिनकोड: ${input.pincode}
-🏠 पता: ${input.addressLine}
-
-इस पते का उपयोग करने के लिए 1 भेजें।
-पता बदलने के लिए 2 भेजें।`,
-    en: `Your address for this service:
-
-📍 Area: ${input.area}
-📮 Pincode: ${input.pincode}
-🏠 Address: ${input.addressLine}
-
-Reply 1 to use this address.
-Reply 2 to enter a new address.`,
+    en: `Your previous address is in ${input.savedArea}, but you selected ${input.currentArea} with pincode ${input.currentPincode}. Use the previous address or send a new one?\n\n1. Previous address\n2. New address`,
+    hi: `आपका पिछला पता ${input.savedArea} में है, लेकिन आपने ${input.currentArea} पिनकोड ${input.currentPincode} चुना है। पिछला पता इस्तेमाल करें या नया पता भेजें?\n\n1. पिछला पता\n2. नया पता`,
+    mr: `तुमचा मागील पत्ता ${input.savedArea} मध्ये आहे, पण तुम्ही ${input.currentArea} पिनकोड ${input.currentPincode} निवडला आहे. मागील पत्ता वापरायचा की नवीन पत्ता द्यायचा?\n\n1. मागील पत्ता\n2. नवीन पत्ता`,
   };
   return templates[lang];
 }
 
 export const INVALID_ADDRESS_CONFIRM_REPLY: Record<CustomerPreferredLanguage, string> = {
-  en: "Please reply with 1 to use this address or 2 to enter a new address.",
-  mr: "या पत्त्यासाठी 1 किंवा नवीन पत्त्यासाठी 2 पाठवा.",
-  hi: "इस पते के लिए 1 या नया पता दर्ज करने के लिए 2 भेजें।",
+  en: "Please reply with 1 - Yes to use this address or 2 - No to enter a new address.",
+  mr: "हा पत्ता वापरण्यासाठी 1 - हो किंवा नवीन पत्ता देण्यासाठी 2 - नाही पाठवा.",
+  hi: "इस पते के लिए 1 - हाँ या नया पता दर्ज करने के लिए 2 - नहीं भेजें।",
 };
 
-function pairSlotLines(items: string[]): string {
-  const rows: string[] = [];
-  for (let i = 0; i < items.length; i += 2) {
-    if (i + 1 < items.length) {
-      rows.push(`${items[i]}, ${items[i + 1]}`);
-    } else {
-      rows.push(items[i]!);
-    }
+export const CLARIFY_UNKNOWN: Record<CustomerPreferredLanguage, string> = {
+  en: "I did not understand that. Do you want to book a service, change a booking, or cancel it?",
+  mr: "समजले नाही. तुम्हाला सेवा बुक करायची आहे, बुकिंग बदलायची आहे की रद्द करायची आहे?",
+  hi: "समझ नहीं आया। क्या आप सेवा बुक करना, बुकिंग बदलना या रद्द करना चाहते हैं?",
+};
+
+export const FAQ_RATE: Record<CustomerPreferredLanguage, string> = {
+  en: "I will share the exact Homigo rate after you choose a service, date and time. The amount is shown on the rate card before you confirm.",
+  mr: "सेवा, तारीख आणि वेळ निवडल्यानंतर मी नेमका Homigo दर सांगेन. पुष्टी करण्यापूर्वी रेट कार्ड दिसेल.",
+  hi: "सेवा, तारीख और समय चुनने के बाद मैं सही Homigo दर बताऊँगा। पुष्टि से पहले रेट कार्ड दिखेगा।",
+};
+
+export const FAQ_PAYMENT: Record<CustomerPreferredLanguage, string> = {
+  en: "You can pay online after the booking is confirmed. I will share the payment options at that step.",
+  mr: "बुकिंग निश्चित झाल्यावर तुम्ही ऑनलाइन पेमेंट करू शकता. त्या वेळी पेमेंट पर्याय पाठवेन.",
+  hi: "बुकिंग कन्फ़र्म होने के बाद आप ऑनलाइन भुगतान कर सकते हैं। उस चरण पर भुगतान विकल्प भेजूँगा।",
+};
+
+export const FAQ_WORKER: Record<CustomerPreferredLanguage, string> = {
+  en: "Once a nearby worker accepts, I will send their details here. If matching is already in progress, please wait for the next update.",
+  mr: "जवळचा कामगार स्वीकारल्यावर मी तपशील येथे पाठवेन. मॅचिंग सुरू असेल तर पुढील अपडेटची प्रतीक्षा करा.",
+  hi: "पास का कर्मचारी स्वीकार करने पर मैं विवरण यहाँ भेजूँगा। मैचिंग चल रही हो तो अगले अपडेट का इंतज़ार करें।",
+};
+
+export const FAQ_BOOKING_STATUS: Record<CustomerPreferredLanguage, string> = {
+  en: "I can share your booking status after a worker is assigned. If matching is still in progress, please wait here.",
+  mr: "कामगार नियुक्त झाल्यावर बुकिंग स्टेटस सांगू. मॅचिंग सुरू असेल तर येथे थांबा.",
+  hi: "कर्मचारी नियुक्त होने पर बुकिंग स्टेटस बता सकता हूँ। मैचिंग चल रही हो तो यहाँ प्रतीक्षा करें।",
+};
+
+export const FAQ_GENERAL: Record<CustomerPreferredLanguage, string> = {
+  en: "Ask me about Homigo booking, rates, payment, workers, or service area. To continue, send the next booking detail below.",
+  mr: "Homigo बुकिंग, दर, पेमेंट, कामगार किंवा सेवा क्षेत्र विचारू शकता. पुढे जाण्यासाठी खालील माहिती पाठवा.",
+  hi: "Homigo बुकिंग, दर, भुगतान, कर्मचारी या सेवा क्षेत्र पूछ सकते हैं। आगे बढ़ने के लिए नीचे की जानकारी भेजें।",
+};
+
+export const FAQ_RATE_INCLUDED: Record<CustomerPreferredLanguage, string> = {
+  en: "The rate card covers the selected Homigo service visit. Extra parts or extra work, if needed, are confirmed before they are charged.",
+  mr: "रेट कार्ड निवडलेल्या Homigo सेवा भेटीसाठी आहे. अतिरिक्त साहित्य किंवा काम लागले तर आधी पुष्टी केली जाते.",
+  hi: "रेट कार्ड चुनी हुई Homigo सेवा विज़िट के लिए है। अतिरिक्त पार्ट्स या काम हो तो पहले पुष्टि की जाती है।",
+};
+
+export const FAQ_GO_BACK: Record<CustomerPreferredLanguage, string> = {
+  en: "Sure — we can go back one step. Your other booking details stay saved.",
+  mr: "ठीक आहे — एक पाऊल मागे जाऊ. इतर बुकिंग माहिती जशी आहे तशी राहील.",
+  hi: "ठीक है — एक कदम पीछे जाते हैं। बाकी बुकिंग जानकारी वैसी ही रहेगी।",
+};
+
+export const FAQ_RESCHEDULE: Record<CustomerPreferredLanguage, string> = {
+  en: "Please send the new date you want. Your service and address stay saved.",
+  mr: "कृपया नवीन तारीख पाठवा. सेवा आणि पत्ता जसा आहे तसा राहील.",
+  hi: "कृपया नई तारीख भेजें। सेवा और पता वैसे ही रहेंगे।",
+};
+
+export function faqServiceAvailabilityReply(
+  lang: CustomerPreferredLanguage,
+  city: string,
+  input: {
+    serviceName?: string | null;
+    serviceInCatalog?: boolean;
+    askedArea?: string | null;
+    askedInService?: boolean;
+  } = {},
+): string {
+  const service = String(input.serviceName ?? "").trim();
+  const inCatalog = Boolean(input.serviceInCatalog && service);
+  const asked = String(input.askedArea ?? "").trim();
+  const inArea = Boolean(asked && input.askedInService);
+
+  if (inCatalog && inArea) {
+    const yes = {
+      en: `Yes, Homigo offers ${service} in ${city}. You can continue the booking.`,
+      mr: `हो, Homigo ${city} मध्ये ${service} सेवा देते. तुम्ही बुकिंग सुरू ठेवू शकता.`,
+      hi: `हाँ, Homigo ${city} में ${service} सेवा देता है। आप बुकिंग जारी रख सकते हैं।`,
+    };
+    return yes[lang];
   }
-  return rows.join("\n");
+  if (inCatalog && asked) {
+    const noArea = {
+      en: `Homigo offers ${service}, but we currently serve ${city} only. We have not started in ${asked} yet.`,
+      mr: `Homigo ${service} सेवा देते, पण सध्या फक्त ${city} मध्ये. अजून ${asked} मध्ये सेवा सुरू नाही.`,
+      hi: `Homigo ${service} सेवा देता है, लेकिन अभी केवल ${city} में। ${asked} में अभी सेवा शुरू नहीं हुई है।`,
+    };
+    return noArea[lang];
+  }
+  if (inCatalog) {
+    const offered = {
+      en: `Yes, Homigo offers ${service}. We currently serve ${city} city only.`,
+      mr: `हो, Homigo ${service} सेवा देते. सध्या फक्त ${city} शहरात सेवा आहे.`,
+      hi: `हाँ, Homigo ${service} सेवा देता है। अभी केवल ${city} शहर में सेवा है।`,
+    };
+    return offered[lang];
+  }
+  if (service && !inCatalog) {
+    const missing = {
+      en: `Homigo does not currently offer that service. We offer AC Technician, Electrician, Plumber, Carpenter and Motor Technician in ${city} only.`,
+      mr: `Homigo सध्या ती सेवा देत नाही. AC Technician, Electrician, Plumber, Carpenter आणि Motor Technician फक्त ${city} मध्ये आहेत.`,
+      hi: `Homigo अभी वह सेवा नहीं देता। AC Technician, Electrician, Plumber, Carpenter और Motor Technician केवल ${city} में हैं।`,
+    };
+    return missing[lang];
+  }
+  return faqServiceAreaReply(lang, city, asked || null, input.askedInService);
 }
 
-export function slotSelectionPrompt(lang: CustomerPreferredLanguage): string {
-  const templates = {
-    mr: {
-      header: "कृपया आपला पसंतीचा वेळ निवडा:",
-      items: [
-        "1. 08:00–10:00",
-        "2. 10:00–12:00",
-        "3. 12:00–14:00",
-        "4. 14:00–16:00",
-        "5. 16:00–18:00",
-        "6. 18:00–20:00",
-        "7. 20:00–22:00",
-      ],
-      footer: "कृपया आपल्या पसंतीचा पर्याय निवडा.",
-    },
-    hi: {
-      header: "कृपया अपनी सेवा के लिए सुविधानुसार समय चुनें:",
-      items: [
-        "1. 08:00–10:00",
-        "2. 10:00–12:00",
-        "3. 12:00–14:00",
-        "4. 14:00–16:00",
-        "5. 16:00–18:00",
-        "6. 18:00–20:00",
-        "7. 20:00–22:00",
-      ],
-      footer: "कृपया अपना पसंदीदा विकल्प चुनें।",
-    },
-    en: {
-      header: "Please select your preferred time for the service:",
-      items: [
-        "1. 8:00 AM – 10:00 AM",
-        "2. 10:00 AM – 12:00 PM",
-        "3. 12:00 PM – 02:00 PM",
-        "4. 02:00 PM – 04:00 PM",
-        "5. 04:00 PM – 06:00 PM",
-        "6. 06:00 PM – 08:00 PM",
-        "7. 08:00 PM – 10:00 PM",
-      ],
-      footer: "Please reply with your preferred option.",
-    },
+export function faqServiceAreaReply(
+  lang: CustomerPreferredLanguage,
+  city: string,
+  askedArea?: string | null,
+  askedInService?: boolean,
+): string {
+  if (askedArea && askedInService) {
+    const yes = {
+      en: `Yes, Homigo currently serves ${city}. You can continue the booking.`,
+      mr: `हो, Homigo सध्या ${city} मध्ये सेवा देते. तुम्ही बुकिंग सुरू ठेवू शकता.`,
+      hi: `हाँ, Homigo अभी ${city} में सेवा देता है। आप बुकिंग जारी रख सकते हैं।`,
+    };
+    return yes[lang];
+  }
+  if (askedArea) {
+    const no = {
+      en: `Homigo has not started in ${askedArea} yet. We currently serve ${city} only.`,
+      mr: `Homigo ने अजून ${askedArea} मध्ये सेवा सुरू केलेली नाही. सध्या फक्त ${city} मध्ये सेवा आहे.`,
+      hi: `Homigo ने अभी ${askedArea} में सेवा शुरू नहीं की है। अभी केवल ${city} में सेवा है।`,
+    };
+    return no[lang];
+  }
+  const base = {
+    en: `Homigo currently serves ${city} city only. Send a ${city} area or pincode to continue.`,
+    mr: `Homigo सध्या फक्त ${city} शहरात सेवा देते. पुढे जाण्यासाठी ${city} परिसर किंवा पिनकोड पाठवा.`,
+    hi: `Homigo अभी केवल ${city} शहर में सेवा देता है। आगे बढ़ने के लिए ${city} इलाका या पिनकोड भेजें।`,
   };
+  return base[lang];
+}
 
-  const t = templates[lang];
-  return `${t.header}\n\n${pairSlotLines(t.items)}\n\n${t.footer}`;
+export const HELP_BOOKING: Record<CustomerPreferredLanguage, string> = {
+  en: "I can help you book a Homigo service. Send the service you need, or reply with a number from the list. You can also share date, time and area in the same message.",
+  mr: "Homigo सेवा बुक करण्यात मी मदत करेन. सेवा नाव किंवा यादीतील क्रमांक पाठवा. तारीख, वेळ आणि परिसर एकाच संदेशात पाठवू शकता.",
+  hi: "मैं Homigo सेवा बुक करने में मदद कर सकता हूँ। सेवा का नाम या सूची से क्रमांक भेजें। तारीख, समय और इलाका एक ही संदेश में भेज सकते हैं।",
+};
+
+export const HERE_TO_HELP: Record<CustomerPreferredLanguage, string> = {
+  en: "I am here to help with your Homigo booking.",
+  mr: "मी तुमच्या Homigo बुकिंगसाठी येथे आहे.",
+  hi: "मैं आपके Homigo बुकिंग में मदद के लिए यहाँ हूँ।",
+};
+
+export const IRRELEVANT_SHORT: Record<CustomerPreferredLanguage, string> = {
+  en: "Please continue with the step below.",
+  mr: "कृपया खालील पायरी पूर्ण करा.",
+  hi: "कृपया नीचे दिया चरण पूरा करें।",
+};
+
+export const ADDRESS_FORMAT_HELP: Record<CustomerPreferredLanguage, string> = {
+  en: "Please send your complete service address, including flat or house number, building or society, area and pincode.\n\nExample:\nFlat 404, ABC Society, Palghar, 401404",
+  mr: "कृपया पूर्ण सेवा पत्ता पाठवा — फ्लॅट किंवा घर क्रमांक, इमारत किंवा सोसायटी, परिसर आणि पिनकोड.\n\nउदाहरण:\nफ्लॅट 404, ABC सोसायटी, पालघर, 401404",
+  hi: "कृपया पूरा सेवा पता भेजें — फ्लैट या घर नंबर, बिल्डिंग या सोसाइटी, इलाका और पिनकोड।\n\nउदाहरण:\nफ्लैट 404, ABC सोसाइटी, पालघर, 401404",
+};
+
+export function notedLocationAck(
+  lang: CustomerPreferredLanguage,
+  area: string,
+  pincode: string,
+): string {
+  const templates = {
+    en: `Location noted as ${area}, ${pincode}.`,
+    mr: `परिसर ${area}, ${pincode} नोंदवला आहे.`,
+    hi: `इलाका ${area}, ${pincode} दर्ज कर लिया है।`,
+  };
+  return templates[lang];
+}
+
+export function capturedAddressConfirmationMessage(
+  lang: CustomerPreferredLanguage,
+  addressLine: string,
+): string {
+  const templates = {
+    en: `Your address is saved as:\n\n${addressLine}\n\nPlease confirm:\n\n1. Yes, this is correct\n2. No, I want to edit it`,
+    mr: `तुमचा पत्ता नोंदवला आहे:\n\n${addressLine}\n\nकृपया निश्चित करा:\n\n1. हो, बरोबर आहे\n2. नाही, मी बदलू इच्छितो`,
+    hi: `आपका पता सहेज लिया है:\n\n${addressLine}\n\nकृपया पुष्टि करें:\n\n1. हाँ, यह सही है\n2. नहीं, मैं बदलना चाहता हूँ`,
+  };
+  return templates[lang];
+}
+
+export function serviceChangeConfirmMessage(
+  lang: CustomerPreferredLanguage,
+  currentName: string,
+  nextName: string,
+): string {
+  const templates = {
+    en: `The service will change from ${currentName} to ${nextName}.\n\n1. Confirm\n2. Keep ${currentName}`,
+    mr: `सेवा ${currentName} वरून ${nextName} होईल.\n\n1. निश्चित करा\n2. ${currentName} ठेवा`,
+    hi: `सेवा ${currentName} से ${nextName} हो जाएगी।\n\n1. पुष्टि करें\n2. ${currentName} रखें`,
+  };
+  return templates[lang];
+}
+
+export const BOOKING_CANCELLED: Record<CustomerPreferredLanguage, string> = {
+  en: "Your booking has been cancelled. Send a service name anytime to start again.",
+  mr: "तुमची बुकिंग रद्द केली आहे. पुन्हा सुरू करण्यासाठी सेवा नाव पाठवा.",
+  hi: "आपकी बुकिंग रद्द कर दी गई है। फिर से शुरू करने के लिए सेवा का नाम भेजें।",
+};
+
+export const ASK_EDIT_WHICH_FIELD: Record<CustomerPreferredLanguage, string> = {
+  en: "What would you like to change?\n\n1. Service\n2. Date\n3. Time\n4. Address",
+  mr: "तुम्हाला काय बदलायचे आहे?\n\n1. सेवा\n2. तारीख\n3. वेळ\n4. पत्ता",
+  hi: "आप क्या बदलना चाहते हैं?\n\n1. सेवा\n2. तारीख\n3. समय\n4. पता",
+};
+
+export const NO_SAVED_ADDRESS: Record<CustomerPreferredLanguage, string> = {
+  en: "I do not have a previous address for you yet. Please send your complete address with flat or house number, building or society, area and 6-digit pincode.",
+  mr: "तुमचा मागील पत्ता जतन नाही. कृपया पूर्ण पत्ता पाठवा — फ्लॅट किंवा घर क्रमांक, इमारत किंवा सोसायटी, परिसर आणि ६ अंकी पिनकोड.",
+  hi: "आपका पिछला पता सहेजा नहीं है। कृपया पूरा पता भेजें — फ्लैट या घर नंबर, बिल्डिंग या सोसाइटी, इलाका और 6 अंकों का पिनकोड।",
+};
+
+function slotOptionLines(
+  lang: CustomerPreferredLanguage,
+  serviceDate?: string,
+): string[] {
+  const slots = serviceDate
+    ? getAvailableSlotsForDate(serviceDate)
+    : TIME_SLOTS;
+  return slots.map((slot) => `${slot.index}. ${formatSlotDisplayLabel(slot, lang)}`);
+}
+
+export function slotSelectionPrompt(
+  lang: CustomerPreferredLanguage,
+  serviceDate?: string,
+): string {
+  const headers = {
+    mr: "कृपया सेवा वेळ निवडा:",
+    hi: "कृपया सेवा का समय चुनें:",
+    en: "Please select a time for the service:",
+  };
+  const footers = {
+    mr: "कृपया यादीतील क्रमांक पाठवा.",
+    hi: "कृपया सूची से क्रमांक भेजें।",
+    en: "Please reply with the option number.",
+  };
+  const items = slotOptionLines(lang, serviceDate);
+  if (items.length === 0) {
+    return NO_SLOTS_TODAY[lang];
+  }
+  return `${headers[lang]}\n\n${items.join("\n\n")}\n\n${footers[lang]}`;
 }
 
 export const INVALID_SLOT: Record<CustomerPreferredLanguage, string> = {
-  en: "Invalid selection. Please reply with a number from 1 to 7.",
-  mr: "चुकीची निवड. कृपया 1 ते 7 मधील क्रमांक निवडा.",
-  hi: "गलत चयन। कृपया 1 से 7 में से सही क्रमांक भेजें।",
+  en: "Invalid selection. Please reply with a number from 1 to 6.",
+  mr: "चुकीची निवड. कृपया 1 ते 6 मधील क्रमांक निवडा.",
+  hi: "गलत चयन। कृपया 1 से 6 में से क्रमांक भेजें।",
 };
 
 export const PRICING_UNAVAILABLE: Record<CustomerPreferredLanguage, string> = {
-  en: "Pricing is currently unavailable for this service. Please contact Homigo support or try again later.\n\nSend *hi* anytime to start a new request.",
-  mr: "या सेवेसाठी सध्या दर उपलब्ध नाहीत. कृपया Homigo सपोर्टशी संपर्क साधा किंवा नंतर पुन्हा प्रयत्न करा.\n\nनवीन विनंतीसाठी *hi* पाठवा.",
-  hi: "इस सेवा के लिए अभी दर उपलब्ध नहीं है। कृपया Homigo सपोर्ट से संपर्क करें या बाद में पुनः प्रयास करें।\n\nनई अनुरोध के लिए *hi* भेजें।",
+  en: "Pricing is currently unavailable for this service. Please contact Homigo support or try again later.\n\nSend hi anytime to start a new request.",
+  mr: "या सेवेसाठी सध्या दर उपलब्ध नाहीत. कृपया Homigo सपोर्टशी संपर्क साधा किंवा नंतर पुन्हा प्रयत्न करा.\n\nनवीन विनंतीसाठी hi पाठवा.",
+  hi: "इस सेवा के लिए अभी दर उपलब्ध नहीं है। कृपया Homigo सपोर्ट से संपर्क करें या बाद में फिर कोशिश करें।\n\nनई विनंती के लिए hi भेजें।",
 };
 
 export function rateCardQuoteMessage(
@@ -197,38 +748,76 @@ export function rateCardQuoteMessage(
   const upi = formatCurrency(HOMIGO_UPI_PAYMENT_AMOUNT);
   const discount = formatCurrency(HOMIGO_UPI_DISCOUNT);
 
-  const title = homigoRateCardTitle(serviceName);
+  const title = homigoRateCardTitle(serviceName, lang);
+  if (isCashOnlyPilotEnabled()) {
+    const cashOnly = {
+      en: `${title}
+
+Date: ${dateLabel}
+Time: ${slot}
+
+Charges:
+Cash — ${cash}
+
+Reply:
+1 — Accept
+2 — Decline`,
+      mr: `${title}
+
+तारीख: ${dateLabel}
+वेळ: ${slot}
+
+शुल्क:
+Cash — ${cash}
+
+उत्तर द्या:
+1 — मान्य करा
+2 — नकार द्या`,
+      hi: `${title}
+
+तारीख: ${dateLabel}
+समय: ${slot}
+
+शुल्क:
+Cash — ${cash}
+
+उत्तर दें:
+1 — स्वीकार करें
+2 — अस्वीकार करें`,
+    };
+    return cashOnly[lang];
+  }
   const templates = {
-    en: `📋 *${title}*
+    en: `${title}
 
-📅 Date: ${dateLabel}
-⏰ Time: ${slot}
+Date: ${dateLabel}
+Time: ${slot}
 
-*Pricing:*
+Charges:
 Cash — ${cash}
 UPI — ${upi} (${discount} discount)
 
 Reply:
 1 — Accept
 2 — Decline`,
-    mr: `📋 *${title}*
+    mr: `${title}
 
-📅 तारीख: ${dateLabel}
-⏰ वेळ: ${slot}
+तारीख: ${dateLabel}
+वेळ: ${slot}
 
-*दर:*
+शुल्क:
 Cash — ${cash}
 UPI — ${upi} (₹${HOMIGO_UPI_DISCOUNT} सवलत)
 
 उत्तर द्या:
 1 — मान्य करा
-2 — नकार करा`,
-    hi: `📋 *${title}*
+2 — नकार द्या`,
+    hi: `${title}
 
-📅 तारीख: ${dateLabel}
-⏰ समय: ${slot}
+तारीख: ${dateLabel}
+समय: ${slot}
 
-*दर:*
+शुल्क:
 Cash — ${cash}
 UPI — ${upi} (₹${HOMIGO_UPI_DISCOUNT} छूट)
 
@@ -241,27 +830,27 @@ UPI — ${upi} (₹${HOMIGO_UPI_DISCOUNT} छूट)
 }
 
 export const RATE_CARD_ACCEPTED: Record<CustomerPreferredLanguage, string> = {
-  en: "Thank you! Homigo has received your service request. Our technician will contact you shortly.",
-  mr: "धन्यवाद! Homigo ने आपली विनंती नोंदवली आहे. आमचा Technician लवकरच आपल्याशी संपर्क साधेल.",
-  hi: "धन्यवाद! Homigo ने आपकी सेवा अनुरोध दर्ज कर ली है. हमारा Technician जल्द ही आपसे संपर्क करेगा.",
+  en: "Thank you. Homigo has received your service request. Booking details will be shared shortly.",
+  mr: "धन्यवाद. Homigo ने तुमची सेवा विनंती नोंदवली आहे. बुकिंगची माहिती लवकरच दिली जाईल.",
+  hi: "धन्यवाद. Homigo ने आपका सेवा अनुरोध दर्ज कर लिया है। बुकिंग की जानकारी जल्द ही दी जाएगी।",
 };
 
 export const RATE_CARD_REJECTED: Record<CustomerPreferredLanguage, string> = {
-  en: "No problem. Your request has been cancelled. Send *hi* anytime to book a new service.",
-  mr: "काही हरकत नाही. तुमची विनंती रद्द केली आहे. नवीन सेवेसाठी *hi* पाठवा.",
-  hi: "कोई बात नहीं। आपका अनुरोध रद्द कर दिया गया है। नई सेवा के लिए *hi* भेजें।",
+  en: "Your request has been cancelled. Send hi anytime to book a new service.",
+  mr: "तुमची विनंती रद्द केली आहे. नवीन सेवेसाठी hi पाठवा.",
+  hi: "आपका अनुरोध रद्द कर दिया गया है। नई सेवा के लिए hi भेजें।",
 };
 
 export const INVALID_RATE_CARD_REPLY: Record<CustomerPreferredLanguage, string> = {
-  en: "Please reply with 1 to accept or 2 to decline.",
-  mr: "स्वीकारासाठी 1 किंवा नकारासाठी 2 पाठवा.",
-  hi: "स्वीकार के लिए 1 या अस्वीकार के लिए 2 भेजें।",
+  en: "Please reply for the charges:\n1 - Accept\n2 - Decline",
+  mr: "कृपया शुल्कासाठी उत्तर द्या:\n1 - मान्य करा\n2 - नकार द्या",
+  hi: "कृपया शुल्क के लिए उत्तर दें:\n1 - स्वीकार करें\n2 - अस्वीकार करें",
 };
 
 export const WORKER_MATCHING_PENDING: Record<CustomerPreferredLanguage, string> = {
-  en: RATE_CARD_ACCEPTED.en,
-  mr: RATE_CARD_ACCEPTED.mr,
-  hi: RATE_CARD_ACCEPTED.hi,
+  en: "We are still assigning a nearby worker for your request. We will update you here shortly.",
+  mr: "आम्ही अजून जवळचा कामगार नियुक्त करत आहोत. लवकरच येथे माहिती देऊ.",
+  hi: "हम अभी पास का कर्मचारी नियुक्त कर रहे हैं। जल्द ही यहाँ जानकारी देंगे।",
 };
 
 export const WORKER_MATCHING_STARTED: Record<
@@ -278,9 +867,9 @@ export function returningCustomerGreetingWithMenu(
   menuBody: string,
 ): string {
   const greetings = {
-    en: "Hello! 👋 Welcome back to Homigo.\n\n",
-    mr: "नमस्कार! 👋 Homigo मध्ये परत स्वागत आहे.\n\n",
-    hi: "नमस्ते! 👋 Homigo में वापस स्वागत है।\n\n",
+    en: "Hello. Welcome back to Homigo.\n\n",
+    mr: "नमस्कार. Homigo मध्ये परत स्वागत आहे.\n\n",
+    hi: "नमस्ते. Homigo में वापस स्वागत है।\n\n",
   };
   return `${greetings[lang]}${menuBody}`;
 }

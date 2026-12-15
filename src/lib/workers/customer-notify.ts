@@ -4,6 +4,47 @@ import { getConversationByMobile, updateConversation } from "@/lib/whatsapp/conv
 import type { CustomerPreferredLanguage } from "@/lib/customers/types";
 import { WORKER_NOT_FOUND_CUSTOMER } from "./worker-messages";
 
+/** Notify one customer that no worker was found. Idempotent via conversation flag. */
+export async function sendWorkerNotFoundForServiceRequest(
+  supabase: SupabaseClient,
+  serviceRequestId: string,
+): Promise<{ ok: boolean; notified: boolean; alreadyNotified: boolean; error?: string }> {
+  const { data: sr } = await supabase
+    .from("service-request")
+    .select("id, customer_mobile, status")
+    .eq("id", serviceRequestId)
+    .maybeSingle();
+
+  if (!sr) return { ok: false, notified: false, alreadyNotified: false, error: "service_request_not_found" };
+  if (String(sr.status) !== "worker_not_found") {
+    return { ok: false, notified: false, alreadyNotified: false, error: "invalid_status" };
+  }
+
+  const mobile = String(sr.customer_mobile ?? "");
+  if (!mobile) return { ok: false, notified: false, alreadyNotified: false, error: "customer_mobile_missing" };
+
+  const conv = await getConversationByMobile(supabase, mobile);
+  const lang = (conv.data?.preferred_language ?? "mr") as CustomerPreferredLanguage;
+  const ctx = (conv.data?.context as Record<string, unknown> | undefined) ?? {};
+  if (ctx.worker_not_found_notified) {
+    return { ok: true, notified: false, alreadyNotified: true };
+  }
+
+  const message = WORKER_NOT_FOUND_CUSTOMER[lang] ?? WORKER_NOT_FOUND_CUSTOMER.mr;
+  const result = await sendWhatsAppText(mobile, message);
+  if (!result.ok && !result.mocked) {
+    return { ok: false, notified: false, alreadyNotified: false, error: result.error ?? "send_failed" };
+  }
+
+  if (conv.data) {
+    await updateConversation(supabase, conv.data.id, {
+      context: { ...ctx, worker_not_found_notified: true },
+      last_message_at: new Date().toISOString(),
+    });
+  }
+  return { ok: true, notified: true, alreadyNotified: false };
+}
+
 /** Notify customers whose service request reached worker_not_found. */
 export async function sendWorkerNotFoundMessages(supabase: SupabaseClient): Promise<number> {
   const { data: rows } = await supabase

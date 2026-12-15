@@ -1,4 +1,6 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
+import { isCashOnlyPilotEnabled, isRazorpayMockModeEnabled } from "@/lib/env/runtime";
+import { mockRazorpayLinkId, mockRazorpayOrderId } from "./mock-ids";
 
 export interface RazorpayConfig {
   keyId: string;
@@ -7,7 +9,7 @@ export interface RazorpayConfig {
   mockMode: boolean;
 }
 
-import { isRazorpayMockModeEnabled } from "@/lib/env/runtime";
+export { isMockRazorpayId, mockRazorpayOrderId, mockRazorpayPaymentId } from "./mock-ids";
 
 export function getRazorpayConfig(): RazorpayConfig | null {
   const keyId = process.env.RAZORPAY_KEY_ID?.trim();
@@ -67,13 +69,18 @@ export async function createRazorpayOrder(input: {
   receipt: string;
   notes?: Record<string, string>;
 }): Promise<{ ok: boolean; orderId?: string; error?: string }> {
+  if (isCashOnlyPilotEnabled()) {
+    return { ok: false, error: "cash_only_pilot" };
+  }
+
   const config = getRazorpayConfig();
   if (!config) {
     return { ok: false, error: "Razorpay not configured" };
   }
 
   if (config.mockMode) {
-    return { ok: true, orderId: `order_mock_${Date.now()}` };
+    const seed = input.notes?.booking_id ?? input.receipt;
+    return { ok: true, orderId: mockRazorpayOrderId(seed) };
   }
 
   const auth = Buffer.from(`${config.keyId}:${config.keySecret}`).toString("base64");
@@ -105,6 +112,10 @@ export async function createRazorpayPaymentLink(input: {
   customerMobile: string;
   referenceId: string;
 }): Promise<{ ok: boolean; url?: string; linkId?: string; error?: string }> {
+  if (isCashOnlyPilotEnabled()) {
+    return { ok: false, error: "cash_only_pilot" };
+  }
+
   const config = getRazorpayConfig();
   if (!config) {
     return { ok: false, error: "Razorpay not configured" };
@@ -115,7 +126,7 @@ export async function createRazorpayPaymentLink(input: {
     return {
       ok: true,
       url: `${base}/api/payments/razorpay/mock-pay?ref=${encodeURIComponent(input.referenceId)}`,
-      linkId: `plink_mock_${Date.now()}`,
+      linkId: mockRazorpayLinkId(input.referenceId),
     };
   }
 

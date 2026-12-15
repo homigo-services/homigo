@@ -22,7 +22,7 @@ export default function WorkerProfilePage() {
   const load = useCallback(async () => {
     const res = await fetch("/api/worker/me", { credentials: "include" });
     if (res.status === 401) {
-      router.replace("/worker/login");
+      router.replace("/worker/login?expired=1");
       return;
     }
     const data = (await res.json()) as { ok?: boolean; worker?: WorkerProfile };

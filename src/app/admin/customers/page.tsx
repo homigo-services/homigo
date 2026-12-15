@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   formatCustomerStatus,
+  formatLanguage,
   matchesCustomerSearch,
   shortCustomerId,
 } from "@/lib/customers/helpers";
@@ -20,7 +21,7 @@ export default function CustomersPage() {
     setLoading(true);
     setError(null);
     try {
-      const res = await fetch("/api/customers?withStats=true");
+      const res = await fetch("/api/customers?withStats=true", { cache: "no-store" });
       const json = (await res.json()) as {
         success: boolean;
         message?: string;
@@ -136,6 +137,7 @@ export default function CustomersPage() {
                   <th className="px-4 py-3">ID</th>
                   <th className="px-4 py-3">Customer</th>
                   <th className="px-4 py-3">Mobile</th>
+                  <th className="px-4 py-3">Language</th>
                   <th className="px-4 py-3">Area</th>
                   <th className="px-4 py-3">Bookings</th>
                   <th className="px-4 py-3">Last Service</th>
@@ -156,6 +158,7 @@ export default function CustomersPage() {
                       </p>
                     </td>
                     <td className="px-4 py-5">{customer.mobile}</td>
+                    <td className="px-4 py-5">{formatLanguage(customer.preferred_language)}</td>
                     <td className="px-4 py-5">{customer.area}</td>
                     <td className="px-4 py-5">{customer.booking_count}</td>
                     <td className="px-4 py-5">

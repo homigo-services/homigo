@@ -7,7 +7,7 @@ export type BookingStatus =
   | "cancelled"
   | string;
 
-export type PaymentStatus = "pending" | "paid" | "failed" | string;
+export type PaymentStatus = "pending" | "paid" | "failed" | "completed" | string;
 
 export type PaymentMode = "online" | "cash" | "upi" | string;
 

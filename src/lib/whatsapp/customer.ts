@@ -56,7 +56,7 @@ export async function upsertCustomerFromWhatsApp(
       area: PENDING,
       pincode: PENDING,
       address_line: PENDING,
-      preferred_language: "mr",
+      preferred_language: "en",
       is_whatsapp_verified: true,
       source: "whatsapp",
       status: "active",

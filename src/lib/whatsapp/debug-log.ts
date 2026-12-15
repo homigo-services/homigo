@@ -7,7 +7,11 @@ export type WaDebugStage =
   | "STATE-AFTER"
   | "BRANCH"
   | "OUT"
-  | "DATE";
+  | "DATE"
+  | "INTENT"
+  | "MERGED"
+  | "MISSING"
+  | "NEXT";
 
 export interface WaDebugPayload {
   messageId?: string;
@@ -30,6 +34,10 @@ export interface WaDebugPayload {
   contextSummary?: string;
   parsed_date?: string;
   is_past?: boolean;
+  intent?: string;
+  extracted?: string;
+  missing?: string;
+  next_step?: string;
 }
 
 function redactMobile(mobile: string | undefined): string | undefined {
@@ -48,6 +56,7 @@ function summarizeContext(ctx: Record<string, unknown> | undefined): string | un
     "service_date",
     "service_request_id",
     "whatsapp_onboarding_started",
+    "language_confirmed_at",
   ];
   const parts: string[] = [];
   for (const k of keys) {
@@ -70,4 +79,26 @@ export function waDebug(stage: WaDebugStage, payload: WaDebugPayload): void {
 
 export function waContextSnapshot(ctx: Record<string, unknown> | undefined): string {
   return summarizeContext(ctx) ?? "{}";
+}
+
+/** Server-only conversation trace — never sent to WhatsApp users. */
+export function homigoFlowLog(input: {
+  customerId?: string;
+  messageId?: string;
+  currentState?: string;
+  savedLanguage?: string;
+  incoming?: string;
+  nextState?: string;
+}): void {
+  console.log(
+    [
+      "[HOMIGO FLOW]",
+      `customerId: ${input.customerId ?? "unknown"}`,
+      `messageId: ${input.messageId ?? "unknown"}`,
+      `currentState: ${input.currentState ?? "unknown"}`,
+      `language: ${input.savedLanguage ?? "unknown"}`,
+      `incoming: ${(input.incoming ?? "").slice(0, 80)}`,
+      `nextState: ${input.nextState ?? "pending"}`,
+    ].join(" "),
+  );
 }

@@ -1,5 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { isDevEnvironment } from "@/lib/dev/guard";
+import { isNonProductionRuntime } from "@/lib/env/runtime";
+import { canAssignNearbyWorker } from "@/lib/whatsapp/address-validate";
+import { updateServiceRequestStatus } from "@/lib/service-requests/queries";
 import {
   getBatchStatus,
   matchWorkersForServiceRequest,
@@ -78,6 +80,26 @@ export async function createWorkerOffersForBatch(
       .single();
 
     if (error) {
+      const duplicate =
+        error.code === "23505" || /duplicate|unique/i.test(error.message ?? "");
+      if (duplicate) {
+        const { data: existing } = await supabase
+          .from("worker_service_offers")
+          .select("id, worker_id, expires_at, batch_number, status")
+          .eq("service_request_id", input.serviceRequestId)
+          .eq("worker_id", workerId)
+          .in("status", ["pending", "accepted"])
+          .maybeSingle();
+        if (existing) {
+          offers.push({
+            id: String(existing.id),
+            worker_id: String(existing.worker_id),
+            expires_at: String(existing.expires_at),
+            batch_number: Number(existing.batch_number),
+          });
+          continue;
+        }
+      }
       return { offers, devAcceptLinks, error: error.message };
     }
 
@@ -96,7 +118,7 @@ export async function createWorkerOffersForBatch(
       batch_number: Number(data.batch_number),
     });
 
-    if (isDevEnvironment()) {
+    if (isNonProductionRuntime()) {
       devAcceptLinks.push({
         offerId: String(data.id),
         workerId,
@@ -119,6 +141,7 @@ export async function startWorkerMatchingBatch1(
     serviceType?: string;
     area: string;
     pincode: string;
+    addressLine?: string | null;
   },
 ): Promise<StartWorkerMatchingResult> {
   const existing = await getBatchStatus(supabase, input.serviceRequestId, 1);
@@ -142,11 +165,40 @@ export async function startWorkerMatchingBatch1(
     };
   }
 
+  const { data: srRow } = await supabase
+    .from("service-request")
+    .select("area, pincode, address")
+    .eq("id", input.serviceRequestId)
+    .maybeSingle();
+
+  const area = input.area?.trim() || String(srRow?.area ?? "");
+  const pincode = input.pincode?.trim() || String(srRow?.pincode ?? "");
+  const addressLine =
+    input.addressLine?.trim() ||
+    (srRow?.address ? String(srRow.address) : "");
+
+  if (
+    !canAssignNearbyWorker({
+      area,
+      pincode,
+      addressLine,
+    })
+  ) {
+    return {
+      batch: existing.data,
+      offers: [],
+      devAcceptLinks: [],
+      serviceId: null,
+      error: "incomplete_location",
+    };
+  }
+
   const matched = await matchWorkersForServiceRequest(supabase, {
     serviceId: input.serviceId,
     serviceType: input.serviceType,
-    area: input.area,
-    pincode: input.pincode,
+    area,
+    pincode,
+    addressLine,
   });
 
   if (matched.error) {
@@ -160,6 +212,14 @@ export async function startWorkerMatchingBatch1(
   }
 
   if (matched.workers.length === 0) {
+    await updateServiceRequestStatus(supabase, input.serviceRequestId, "worker_not_found");
+
+    workerLog("WORKER-MATCHING", {
+      serviceRequestId: input.serviceRequestId,
+      status: "worker_not_found",
+      result: "no_eligible_workers",
+    });
+
     return {
       batch: {
         batchNumber: 1,

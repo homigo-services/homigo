@@ -1,3 +1,4 @@
+import { MOCK_WHATSAPP_PROVIDER_MESSAGE_ID } from "@/lib/env/runtime";
 import {
   assertWhatsappConfig,
   isWhatsappMockSendEnabled,
@@ -21,7 +22,8 @@ export async function sendWhatsAppText(
   body: string,
 ): Promise<SendWhatsAppTextResult> {
   if (isWhatsappMockSendEnabled()) {
-    return { ok: true, mocked: true, messageId: `mock_${Date.now()}` };
+    console.log("[whatsapp:mock]", { length: body.length, provider: "none" });
+    return { ok: true, mocked: true, messageId: MOCK_WHATSAPP_PROVIDER_MESSAGE_ID };
   }
 
   let accessToken: string;

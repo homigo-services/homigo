@@ -6,11 +6,13 @@ import {
 } from "@/lib/bookings/queries";
 import type { BookingCreateInput } from "@/lib/bookings/queries";
 import {
-  unauthorizedAdminResponse,
-  verifyAdminApiRequest,
+  requireAdminApiAccess,
 } from "@/lib/workers/api-auth";
 
 export async function GET(request: Request) {
+  const denied = await requireAdminApiAccess(request);
+  if (denied) return denied;
+
   try {
     const { searchParams } = new URL(request.url);
     const status = searchParams.get("status") ?? undefined;
@@ -34,7 +36,9 @@ export async function GET(request: Request) {
       );
     }
 
-    return NextResponse.json({ success: true, bookings: data });
+    return NextResponse.json({ success: true, bookings: data }, {
+      headers: { "Cache-Control": "no-store" },
+    });
   } catch {
     return NextResponse.json(
       { success: false, message: "Internal Server Error" },
@@ -44,9 +48,8 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
-  if (!verifyAdminApiRequest(request)) {
-    return unauthorizedAdminResponse();
-  }
+  const denied = await requireAdminApiAccess(request);
+  if (denied) return denied;
 
   try {
     const body = (await request.json()) as BookingCreateInput;
