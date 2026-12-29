@@ -2,6 +2,11 @@ import {
   looksLikeAddressChangeIntent,
   looksLikeAddressMetaIntent,
   looksLikeAddressNotYetProvided,
+  looksLikeArrivalOrStatusQuestion,
+  looksLikeProblemDescription,
+  looksLikePincodeAlreadyProvided,
+  looksLikePromotionalIcebreaker,
+  looksLikeUnspecifiedServiceChange,
   stripAddressMetaPhrases,
 } from "./address-change-intent";
 import type { ServiceMenuEntry } from "./service-menu";
@@ -23,7 +28,11 @@ import {
   prettyArea,
   BROAD_LOCATION_NAMES,
 } from "./address-validate";
-import { getHomigoServiceAreaCity, normalizePalgharArea } from "./pincode-validate";
+import {
+  getHomigoServiceAreaCity,
+  isHomigoServiceAreaName,
+  normalizePalgharArea,
+} from "./pincode-validate";
 import {
   addDaysIso,
   isValidIndianPincode,
@@ -61,12 +70,16 @@ const SERVICE_ALIASES: Array<{ name: string; pattern: RegExp }> = [
   {
     name: "AC Technician",
     pattern:
-      /\b(ac\s*techni[cs][ia]n|ac\s*repair|ac\s*service|ac\s*wala|ac\s*wale|ac\s*wali|ac\s*guy|ac\s*check|\bac\b)\b|एसी|ए\.?\s*सी/i,
+      /\b(ac\s*techni[cs][ia]n|ac\s*installation|ac\s*repair|ac\s*service|ac\s*wala|ac\s*wale|ac\s*wali|ac\s*guy|ac\s*check|\bac\b)\b|एसी|ए\.?\s*सी/i,
   },
   { name: "Electrician", pattern: /\b(electrician|electric|wiring)\b|इलेक्ट्रीशियन|विज/i },
   { name: "Plumber", pattern: /\b(plumber|plumbing|nall|nal)\b|प्लंबर|नळ/i },
   { name: "Carpenter", pattern: /\b(carpenter|carpentry)\b|सुतार|कारपेंटर/i },
   { name: "Motor Technician", pattern: /\b(motor\s*techni[cs][ia]n|motor\s*repair|\bmotor\b)\b|मोटर/i },
+  {
+    name: "Geyser Service & Repair",
+    pattern: /\b(geyser|geyser\s*repair|geyser\s*service)\b|गीझर|गीजर/i,
+  },
   { name: "Maid", pattern: /\b(maid|housemaid|house\s*maid|house\s*cleaning|home\s*cleaning|bathroom\s*cleaning|sofa\s*cleaning|ghar\s+clean|cleaning)\b|झाडू|सफाई|कामवाली/i },
 ];
 
@@ -107,7 +120,9 @@ function normalizeMatchText(text: string): string {
 
 function normalizeConfirmText(text: string): string {
   return normalizeMatchText(text)
+    .replace(/[,]+/g, " ")
     .replace(/[.)!?]+$/g, "")
+    .replace(/\s+/g, " ")
     .trim()
     .toLowerCase();
 }
@@ -119,8 +134,17 @@ function resolveAreaAlias(value: string): string {
 export function looksLikeNonBookingChatter(text: string): boolean {
   const trimmed = text.trim();
   if (!trimmed) return true;
+  if (/https?:\/\//i.test(trimmed) || /\bwww\./i.test(trimmed)) return true;
+  if (
+    trimmed.length > 160 &&
+    !/\d{6}/.test(trimmed) &&
+    !/\b(flat|house|building|society|residency|palghar|pin|pincode)\b/i.test(trimmed)
+  ) {
+    return true;
+  }
   if (/^\d{4,7}$/.test(trimmed)) return false;
   if (isGreeting(trimmed)) return true;
+  if (looksLikePromotionalIcebreaker(trimmed)) return true;
   if (looksLikeStandaloneNewBookingStart(trimmed)) return true;
   if (CHATTER_ONLY_RE.test(trimmed)) return true;
   if (isGibberishToken(trimmed) && !/\d{5,}/.test(trimmed)) return true;
@@ -141,7 +165,7 @@ export function extractWholeMessageYesNo(
   }
 
   if (
-    /^(yes|y|yeah|yep|correct|right|accept|confirm|confirmed|book it|yes book it|ho|haan|haa|han|ha|kara|yes please|haan please|i agree|use this|same address|continue|previous|use previous address|that's fine|thats fine|that is fine|karun taka|book kara|tech theva|thech theva)$/i.test(
+    /^(yes|y|yeah|yep|correct|right|accept|confirm|confirmed|book it|yes book it|ho|haan|haa|han|ha|kara|yes please|haan please|i agree|use this|same address|continue|previous|use previous address|that's fine|thats fine|that is fine|karun taka|book kara|tech theva|thech theva|ho tech|ho thech|haan thech|yes that|yes that one)$/i.test(
       normalized,
     )
   ) {
@@ -184,7 +208,7 @@ export function extractYesNo(
   }
 
   if (
-    /^(1|yes|y|yeah|yep|correct|right|accept|confirm|confirmed|book it|yes book it|ho|haan|haa|han|ha|kara|yes please|i agree|use this|same address|continue|previous|use previous address|that's fine|thats fine|that is fine|karun taka|book kara|tech theva|thech theva)$/i.test(
+    /^(1|yes|y|yeah|yep|correct|right|accept|confirm|confirmed|book it|yes book it|ho|haan|haa|han|ha|kara|yes please|i agree|use this|same address|continue|previous|use previous address|that's fine|thats fine|that is fine|karun taka|book kara|tech theva|thech theva|ho tech|ho thech|haan thech|yes that|yes that one)$/i.test(
       normalized,
     )
   ) {
@@ -248,7 +272,12 @@ function resolveMenuService(
   name: string,
   menu: ServiceMenuEntry[],
 ): { index?: number; name?: string } {
-  const match = menu.find((entry) => entry.name.toLowerCase() === name.toLowerCase());
+  const lower = name.toLowerCase();
+  const match = menu.find(
+    (entry) =>
+      entry.name.toLowerCase() === lower ||
+      String(entry.catalogName ?? "").toLowerCase() === lower,
+  );
   return { index: match?.index, name: match?.name ?? name };
 }
 
@@ -266,8 +295,15 @@ function extractContextualService(
   const normalized = normalizeConfirmText(text);
   if (!normalized) return {};
 
-  if (/^(ac|ac wala|ac wale|ac wali|ac guy|ac repair|ac technician|ac technican)$/i.test(normalized)) {
+  if (
+    /^(ac|ac wala|ac wale|ac wali|ac guy|ac repair|ac technician|ac technican|ac installation \/ repair|ac installation\/repair)$/i.test(
+      normalized,
+    )
+  ) {
     return resolveMenuService("AC Technician", menu);
+  }
+  if (/^(geyser|geyser repair|geyser service & repair|geyser service and repair)$/i.test(normalized)) {
+    return resolveMenuService("Geyser Service & Repair", menu);
   }
   return {};
 }
@@ -500,7 +536,7 @@ const BROAD_AREA_WORDS = new Set(
   BROAD_LOCATION_NAMES.flatMap((name) => name.split(/\s+/)),
 );
 const AREA_TOKEN_STOP =
-  /^(i|me|my|need|want|please|the|for|and|with|from|this|that|have|haven'?t|has|had|did|didn'?t|not|yet|still|send|book|just|also|near|only|some|any|flat|plat|plot|house|apartment|sample|society|building|bldg|wing|number|num|gone|how|what|why|when|where|which|who|are|you|your|actually|maybe|random|here|there|about|stay|live|come|check|someone|understand|hello|thanks|thank|good|morning|city|pin|pincode|address|adress|location|at|in|repair|wala|wale|wali|entered|wrong|gave|given|give|earlier|instead|correct|sorry|change|update|edit|ajun|dilach|dila|diya|diye|nahi|nahin|nahiye|karaycha|karayche|karaychi|karaych|badla|badlaycha|mla|mala|maza|maze|majha|maja|abhi|weather|tomorrow|madhe|madhye|मध्ये|में|ला|आहे|वाला|वाले|वाली|करवाना|झाला|मुझे|माझा|मला|मेरा|मेरे|मैं|मी|पिनकोड|पिन|अजून|दिला|दिलाच|दिया|द्यायचा|द्यायची|नवीन|चुकीचा|नाही|नही|नहीं|available|online|payment|cash|upi|gpay|service|services|pay|paid|razorpay|google|phonepe|paytm|bhim)$/i;
+  /^(i|me|my|need|want|please|the|for|and|with|from|this|that|have|haven'?t|has|had|did|didn'?t|not|yet|still|send|book|just|also|near|only|some|any|flat|plat|plot|house|apartment|sample|society|building|bldg|wing|number|num|gone|how|what|why|when|where|which|who|are|you|your|actually|maybe|random|here|there|about|stay|live|come|check|someone|understand|hello|thanks|thank|good|morning|city|pin|pincode|address|adress|location|at|in|repair|wala|wale|wali|entered|wrong|gave|given|give|earlier|instead|correct|sorry|change|update|edit|ajun|dilach|dila|diya|diye|nahi|nahin|nahiye|karaycha|karayche|karaychi|karaych|badla|badlaycha|mla|mala|maza|maze|majha|maja|abhi|weather|tomorrow|madhe|madhye|मध्ये|में|ला|आहे|वाला|वाले|वाली|करवाना|झाला|मुझे|माझा|मला|मेरा|मेरे|मैं|मी|पिनकोड|पिन|अजून|दिला|दिलाच|दिया|द्यायचा|द्यायची|नवीन|चुकीचा|नाही|नही|नहीं|available|online|payment|cash|upi|gpay|service|services|pay|paid|razorpay|google|phonepe|paytm|bhim|pathva|pathava|pathav|rahato|rahte|rahto|rehta|rehte|rahate|rahto|business|interested|learning|learn|company|information|details|product|offer|offers|click|website|whatsapp|message|messages|व्यवसाय|बद्दल|जाणून|घ्यायचे|घ्यायचं|अधिक|तुमच्या|तुमचा|नमस्कार|माहिती|kadhi|milel|milal|milega|yeil|yeto|vicharle|vicharla|aayega|aavega)$/i;
 
 function pickSpecificAreaToken(text: string): string | undefined {
   const words = text
@@ -646,7 +682,12 @@ export function extractBookingIntent(
     return result;
   }
 
-  if (looksLikeNonBookingChatter(raw)) {
+  if (
+    looksLikeNonBookingChatter(raw) ||
+    looksLikePincodeAlreadyProvided(raw) ||
+    looksLikeUnspecifiedServiceChange(raw) ||
+    looksLikeArrivalOrStatusQuestion(raw)
+  ) {
     return result;
   }
 
@@ -896,6 +937,13 @@ export function extractBookingIntent(
     }
   }
 
+  if (
+    result.area &&
+    /\b(madhe|madhye|rahato|rahte|rahto|rehta|rehte|मध्ये)\b/i.test(raw)
+  ) {
+    result.isCorrection = true;
+  }
+
   const areaLooksLikeBuilding =
     Boolean(result.area) &&
     knownAreaValid &&
@@ -966,6 +1014,54 @@ export function extractBookingIntent(
       delete result.buildingName;
     } else {
       result.buildingName = prettyArea(building);
+    }
+  }
+
+  const chatVerb =
+    /\b(veda|vedi|pagal|crazy|stupid|zalay|zala|zalas|hotoy|hoto|ahe|aahe|kay|kya|tu|tumhi)\b/i.test(
+      raw,
+    );
+  const locationSignal =
+    /\d/.test(raw) ||
+    /\b(flat|plat|house|building|bldg|society|wing|floor|plot|apartment|room|फ्लॅट|फ्लैट|घर|इमारत)\b/i.test(
+      raw,
+    ) ||
+    isHomigoServiceAreaName(raw) ||
+    isHomigoServiceAreaName(result.area);
+  const dropUnscopedLocation =
+    looksLikeProblemDescription(raw) ||
+    (chatVerb && !locationSignal);
+  if (
+    dropUnscopedLocation &&
+    !result.isCorrection &&
+    !result.pincode &&
+    !result.houseNumber &&
+    !result.invalidPincode
+  ) {
+    if (!isHomigoServiceAreaName(result.area)) delete result.area;
+    delete result.addressLine;
+    delete result.buildingName;
+    delete result.areaTooBroad;
+    result.hasLocation = Boolean(result.area || result.pincode || result.houseNumber);
+  }
+  if (result.area) {
+    const residence = /^(rahato|rahte|rahto|rehta|rehte|rahate|madhe|madhye)$/i;
+    const parts = result.area.split(/\s+/).filter((word) => !residence.test(word));
+    if (parts.length > 0 && parts.length < result.area.split(/\s+/).length) {
+      result.area = parts.map((word) => prettyArea(word)).join(" ");
+    }
+  }
+  if (
+    result.buildingName &&
+    (result.buildingName.trim().toLowerCase() === result.area?.trim().toLowerCase() ||
+      /\b(madhe|madhye|rahato|rahte|rahto|rehta|rehte|मध्ये)\b/i.test(result.buildingName))
+  ) {
+    delete result.buildingName;
+  }
+  if (result.area && /^(pathva|pathava|pathav|bhej|bhejo)$/i.test(result.area)) {
+    delete result.area;
+    if (!result.pincode && !result.houseNumber && !result.buildingName && !result.addressLine) {
+      result.hasLocation = false;
     }
   }
 

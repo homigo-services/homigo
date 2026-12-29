@@ -3,6 +3,11 @@ import { resolveCustomerNotificationLang } from "@/lib/customers/language";
 import { notifyCustomerWhatsAppAndSms } from "@/lib/customers/notify";
 import { getConversationByMobile, updateConversation } from "@/lib/whatsapp/conversation";
 import { cashPaymentCompletedMessage } from "@/lib/whatsapp/completion-messages";
+import { resolveCollectableAmount } from "@/lib/finance/collectable";
+import {
+  completeCashBookingAndPostFinance,
+  postBookingFinancialCollection,
+} from "@/lib/finance/posting";
 
 export type ConfirmCashPaymentError =
   | "booking_not_found"
@@ -38,6 +43,9 @@ interface BookingCashRow {
   booking_status: string | null;
   otp_verified: boolean | null;
   final_amount: number | null;
+  base_amount?: number | null;
+  lead_charge?: number | null;
+  visit_only_customer_confirmed_at?: string | null;
 }
 
 function bookingRefFromId(bookingId: string): string {
@@ -56,16 +64,26 @@ async function loadBooking(
   supabase: SupabaseClient,
   bookingId: string,
 ): Promise<BookingCashRow | null> {
-  const { data, error } = await supabase
+  const full = await supabase
     .from("booking")
     .select(
-      "id, worker_id, customer_id, sevice_request_id, Payment_mode, payment_status, payment_received_at, booking_status, otp_verified, final_amount",
+      "id, worker_id, customer_id, sevice_request_id, Payment_mode, payment_status, payment_received_at, booking_status, otp_verified, final_amount, base_amount, lead_charge, visit_only_customer_confirmed_at",
     )
     .eq("id", bookingId)
     .maybeSingle();
 
-  if (error || !data) return null;
-  return data as BookingCashRow;
+  if (!full.error && full.data) return full.data as BookingCashRow;
+
+  const fallback = await supabase
+    .from("booking")
+    .select(
+      "id, worker_id, customer_id, sevice_request_id, Payment_mode, payment_status, payment_received_at, booking_status, otp_verified, final_amount, base_amount, lead_charge",
+    )
+    .eq("id", bookingId)
+    .maybeSingle();
+
+  if (fallback.error || !fallback.data) return null;
+  return fallback.data as BookingCashRow;
 }
 
 async function syncServiceRequestCompleted(
@@ -122,11 +140,14 @@ async function notifyCustomerCashCompleted(
     customerMobile: String(customer.mobile),
     notificationType: "customer_payment_success",
     whatsappBody: body,
-    smsBody: body,
+    sms: { kind: "payment_success", ref: input.bookingRef },
   });
   const now = new Date().toISOString();
 
-  if (conv.data) {
+  const delivered = Boolean(
+    sent.whatsapp.notified || sent.sms.notified || sent.whatsapp.mocked || sent.sms.mocked,
+  );
+  if (conv.data && delivered) {
     await updateConversation(supabase, conv.data.id, {
       state: "completed",
       booking_id: input.booking.id,
@@ -146,7 +167,7 @@ async function notifyCustomerCashCompleted(
     });
   }
 
-  return sent.whatsapp.notified || sent.sms.notified || sent.whatsapp.mocked || sent.sms.mocked;
+  return delivered;
 }
 
 /** Worker confirms cash received — idempotent, conditional update for concurrency safety. */
@@ -165,6 +186,29 @@ export async function confirmCashPayment(
   }
 
   if (isCashCompleted(booking)) {
+    const activation = await supabase
+      .from("finance_settings")
+      .select("activated_at")
+      .eq("id", 1)
+      .maybeSingle();
+    const activatedAt = activation.data?.activated_at
+      ? new Date(String(activation.data.activated_at)).getTime()
+      : null;
+    const receivedAt = booking.payment_received_at
+      ? new Date(String(booking.payment_received_at)).getTime()
+      : null;
+    if (
+      activatedAt != null &&
+      receivedAt != null &&
+      Number.isFinite(activatedAt) &&
+      Number.isFinite(receivedAt) &&
+      receivedAt >= activatedAt
+    ) {
+      await completeCashBookingAndPostFinance(supabase, {
+        bookingId: input.bookingId,
+        workerId: input.workerId,
+      });
+    }
     await syncServiceRequestCompleted(supabase, booking.sevice_request_id);
     return {
       ok: true,
@@ -191,11 +235,78 @@ export async function confirmCashPayment(
     return { ok: false, error: "payment_not_pending" };
   }
 
-  if (!booking.otp_verified) {
+  const visitOnly = Boolean(booking.visit_only_customer_confirmed_at);
+  if (!visitOnly && !booking.otp_verified) {
     return { ok: false, error: "otp_not_verified" };
+  }
+  if (visitOnly && booking.otp_verified) {
+    return { ok: false, error: "booking_ineligible" };
+  }
+
+  const finance = await completeCashBookingAndPostFinance(supabase, {
+    bookingId: input.bookingId,
+    workerId: input.workerId,
+  });
+  if (finance.ok) {
+    const refreshed = await loadBooking(supabase, input.bookingId);
+    if (!refreshed) return { ok: false, error: "update_failed" };
+    await syncServiceRequestCompleted(supabase, refreshed.sevice_request_id);
+    const { count: otherJobs } = await supabase
+      .from("booking")
+      .select("id", { count: "exact", head: true })
+      .eq("worker_id", refreshed.worker_id)
+      .in("booking_status", ["assigned", "in_progress"]);
+    if (!otherJobs) {
+      await supabase
+        .from("workers")
+        .update({ is_available: true, updated_at: new Date().toISOString() })
+        .eq("id", refreshed.worker_id);
+    }
+    const { data: sr } = await supabase
+      .from("service-request")
+      .select("service_type")
+      .eq("id", refreshed.sevice_request_id)
+      .maybeSingle();
+    const { data: worker } = await supabase
+      .from("workers")
+      .select('"Full name"')
+      .eq("id", refreshed.worker_id)
+      .maybeSingle();
+    const bookingRef = bookingRefFromId(String(refreshed.id));
+    const messageSent = await notifyCustomerCashCompleted(supabase, {
+      booking: refreshed,
+      workerName: String(worker?.["Full name"] ?? "Worker"),
+      serviceType: String(sr?.service_type ?? "Service"),
+      bookingRef,
+    });
+    return {
+      ok: true,
+      alreadyCompleted: Boolean(finance.already),
+      bookingId: refreshed.id,
+      paymentStatus: String(refreshed.payment_status),
+      paymentReceivedAt: refreshed.payment_received_at,
+      bookingStatus: String(refreshed.booking_status),
+      serviceRequestId: String(refreshed.sevice_request_id),
+      messageSent,
+    };
+  }
+  if (!finance.rpcMissing && finance.error !== "finance_schema_unavailable") {
+    const mapped = finance.error as ConfirmCashPaymentError;
+    if (
+      mapped === "booking_not_found" ||
+      mapped === "worker_not_assigned" ||
+      mapped === "invalid_payment_mode" ||
+      mapped === "payment_not_pending" ||
+      mapped === "otp_not_verified" ||
+      mapped === "booking_ineligible"
+    ) {
+      return { ok: false, error: mapped };
+    }
+    return { ok: false, error: "update_failed" };
   }
 
   const now = new Date().toISOString();
+  const collectedAmount = await resolveCollectableAmount(supabase, booking);
 
   const { data: updated, error: updateError } = await supabase
     .from("booking")
@@ -203,13 +314,14 @@ export async function confirmCashPayment(
       payment_status: "completed",
       payment_received_at: now,
       booking_status: "completed",
+      final_amount: collectedAmount,
       updated_at: now,
     })
     .eq("id", input.bookingId)
     .eq("worker_id", input.workerId)
     .eq("Payment_mode", "cash")
     .eq("payment_status", "pending")
-    .eq("otp_verified", true)
+    .eq("otp_verified", visitOnly ? false : true)
     .neq("booking_status", "cancelled")
     .select(
       "id, worker_id, customer_id, sevice_request_id, payment_status, payment_received_at, booking_status, final_amount",
@@ -239,6 +351,22 @@ export async function confirmCashPayment(
   }
 
   await syncServiceRequestCompleted(supabase, updated.sevice_request_id);
+  await postBookingFinancialCollection(supabase, {
+    bookingId: String(updated.id),
+    paymentMode: "cash",
+    collectedAt: now,
+  });
+  const { count: otherJobs } = await supabase
+    .from("booking")
+    .select("id", { count: "exact", head: true })
+    .eq("worker_id", updated.worker_id)
+    .in("booking_status", ["assigned", "in_progress"]);
+  if (!otherJobs) {
+    await supabase
+      .from("workers")
+      .update({ is_available: true, updated_at: new Date().toISOString() })
+      .eq("id", updated.worker_id);
+  }
 
   const { data: sr } = await supabase
     .from("service-request")

@@ -5,7 +5,6 @@ export function createSupabaseServerClient(): SupabaseClient {
   assertNonProductionSupabaseUrlSafe();
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
-  const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
 
   if (!url) {
     throw new Error("Missing NEXT_PUBLIC_SUPABASE_URL");
@@ -15,21 +14,8 @@ export function createSupabaseServerClient(): SupabaseClient {
     return createClient(url, serviceKey);
   }
 
-  if (process.env.NODE_ENV === "production") {
-    throw new Error(
-      "Missing SUPABASE_SERVICE_ROLE_KEY — required for server API routes in production",
-    );
-  }
-
-  if (anonKey) {
-    console.warn(
-      "SUPABASE_SERVICE_ROLE_KEY is not set. Using anon key for server API routes (dev only).",
-    );
-    return createClient(url, anonKey);
-  }
-
   throw new Error(
-    "Missing Supabase credentials. Set SUPABASE_SERVICE_ROLE_KEY or NEXT_PUBLIC_SUPABASE_ANON_KEY.",
+    "Missing SUPABASE_SERVICE_ROLE_KEY — required for server API routes",
   );
 }
 

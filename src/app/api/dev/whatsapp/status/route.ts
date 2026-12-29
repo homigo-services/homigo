@@ -6,6 +6,7 @@ import { fetchServiceCatalog } from "@/lib/workers/service-resolver";
 import { listOffersForServiceRequest } from "@/lib/workers/offers";
 import { processExpiredWorkerOffers } from "@/lib/workers/batch-matching";
 import { getBatchStatus } from "@/lib/workers/matching";
+import { getHistoryPersistenceStatus } from "@/lib/whatsapp/message-log";
 import { normalizeWhatsAppMobile } from "@/lib/whatsapp/parser";
 
 export async function GET(request: Request) {
@@ -113,6 +114,7 @@ export async function GET(request: Request) {
   const context = (conversation?.context as Record<string, unknown> | null) ?? null;
 
   return Response.json({
+    historyPersistence: getHistoryPersistenceStatus(),
     mobile,
     conversation,
     customer,

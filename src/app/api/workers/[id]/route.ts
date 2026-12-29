@@ -10,6 +10,7 @@ import {
   softDeleteWorker,
   syncWorkerServices,
 } from "@/lib/workers/queries";
+import { withSignedWorkerMedia } from "@/lib/workers/document-upload-server";
 import { canApproveWorker } from "@/lib/workers/verification-rules";
 import {
   getStatusUpdatesForAction,
@@ -46,7 +47,10 @@ export async function GET(request: Request, context: RouteContext) {
       );
     }
 
-    return NextResponse.json({ success: true, worker: data });
+    return NextResponse.json({
+      success: true,
+      worker: await withSignedWorkerMedia(supabase, data),
+    });
   } catch {
     return NextResponse.json(
       { success: false, message: "Internal Server Error" },
@@ -194,7 +198,7 @@ export async function PATCH(request: Request, context: RouteContext) {
         body.action && actionMessages[body.action]
           ? actionMessages[body.action]
           : "Worker updated successfully",
-      worker: data,
+      worker: await withSignedWorkerMedia(supabase, data),
     });
   } catch {
     return NextResponse.json(

@@ -1,4 +1,10 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
+import {
+  currentWebhookLease,
+  isWebhookRpcMissing,
+  parseRpcObject,
+  WebhookOwnershipLost,
+} from "@/lib/whatsapp/webhook-lease";
 import type { Customer } from "@/lib/customers/types";
 import type { ServiceRequest } from "@/lib/service-requests/types";
 import {
@@ -13,6 +19,12 @@ import type {
 } from "./types";
 
 const TABLE = "booking";
+
+/** Cash completion stores `completed`. Older rows may say `paid`. Both are collected. */
+export function isCollectedPaymentStatus(status: string | null | undefined): boolean {
+  const value = String(status ?? "").toLowerCase();
+  return value === "paid" || value === "completed";
+}
 
 export interface BookingCreateInput {
   sevice_request_id: string;
@@ -35,6 +47,7 @@ export interface BookingListOptions {
   status?: string;
   paymentStatus?: string;
   search?: string;
+  customerId?: string;
   limit?: number;
 }
 
@@ -126,6 +139,10 @@ export async function listBookings(
 
   if (options.paymentStatus && options.paymentStatus !== "all") {
     query = query.eq("payment_status", options.paymentStatus);
+  }
+
+  if (options.customerId) {
+    query = query.eq("customer_id", options.customerId);
   }
 
   if (options.limit) {
@@ -381,6 +398,7 @@ export async function updateBookingStatus(
   id: string,
   booking_status: BookingStatus,
   cancel_reason?: string | null,
+  customerId?: string | null,
 ): Promise<{ data: Booking | null; error: string | null }> {
   const payload: Record<string, unknown> = {
     booking_status,
@@ -391,21 +409,57 @@ export async function updateBookingStatus(
     payload.cancel_reason = cancel_reason?.trim() || null;
   }
 
-  const { data, error } = await supabase
-    .from(TABLE)
-    .update(payload)
-    .eq("id", id)
-    .select("*")
-    .single();
+  const lease = currentWebhookLease();
+  if (lease) {
+    if (lease.lost) throw new WebhookOwnershipLost();
+    const fenced = await supabase.rpc("update_booking_status_as_owner", {
+      p_message_id: lease.messageId,
+      p_token: lease.token,
+      p_booking_id: id,
+      p_status: booking_status,
+      p_cancel_reason: cancel_reason === undefined ? null : cancel_reason?.trim() || "",
+      p_customer_id: customerId ?? null,
+    });
+    if (fenced.error) {
+      if (isWebhookRpcMissing(fenced.error.message)) throw new WebhookOwnershipLost();
+      return { data: null, error: fenced.error.message };
+    }
+    const body = parseRpcObject(fenced.data);
+    if (body?.error === "ownership_lost") throw new WebhookOwnershipLost();
+    if (body?.ok !== true || !body.row || typeof body.row !== "object") {
+      return { data: null, error: String(body?.error ?? "booking update failed") };
+    }
+    const fencedBooking = normalizeBooking(body.row as Record<string, unknown>);
+    await reverseFinancialsIfCancelled(supabase, id, booking_status, cancel_reason);
+    return { data: fencedBooking, error: null };
+  }
+
+  let query = supabase.from(TABLE).update(payload).eq("id", id);
+  if (customerId) query = query.eq("customer_id", customerId);
+  const { data, error } = await query.select("*").single();
 
   if (error) {
     return { data: null, error: error.message };
   }
 
+  await reverseFinancialsIfCancelled(supabase, id, booking_status, cancel_reason);
+
   return {
     data: normalizeBooking(data as Record<string, unknown>),
     error: null,
   };
+}
+
+async function reverseFinancialsIfCancelled(
+  supabase: SupabaseClient,
+  bookingId: string,
+  bookingStatus: BookingStatus,
+  cancelReason?: string | null,
+): Promise<void> {
+  const status = String(bookingStatus ?? "").toLowerCase();
+  if (status !== "cancelled" && status !== "canceled") return;
+  const { reverseBookingFinancials } = await import("@/lib/finance/posting");
+  await reverseBookingFinancials(supabase, bookingId, cancelReason ?? "cancelled");
 }
 
 export async function updateBookingNotes(
@@ -445,6 +499,13 @@ export async function updatePaymentInformation(
   id: string,
   input: PaymentUpdateInput,
 ): Promise<{ data: Booking | null; error: string | null }> {
+  const { bookingHasFinancialSnapshot } = await import("@/lib/finance/posting");
+  if (await bookingHasFinancialSnapshot(supabase, id)) {
+    return {
+      data: null,
+      error: "Collected financial snapshots cannot be rewritten from booking APIs.",
+    };
+  }
   const payload: Record<string, unknown> = {
     payment_status: input.payment_status,
     updated_at: new Date().toISOString(),
@@ -506,7 +567,7 @@ export async function getBookingStats(
   }
 
   const rows = data ?? [];
-  const paid = rows.filter((r) => r.payment_status === "paid");
+  const paid = rows.filter((r) => isCollectedPaymentStatus(r.payment_status));
 
   return {
     total: rows.length,
@@ -524,24 +585,5 @@ export async function listBookingsByCustomerId(
   supabase: SupabaseClient,
   customerId: string,
 ): Promise<{ data: BookingListItem[]; error: string | null }> {
-  const { data: bookings, error } = await supabase
-    .from(TABLE)
-    .select("*")
-    .eq("customer_id", customerId)
-    .order("created_at", { ascending: false });
-
-  if (error) {
-    return { data: [], error: error.message };
-  }
-
-  const ids = (bookings ?? []).map((b) => normalizeBooking(b as Record<string, unknown>).id);
-  if (ids.length === 0) {
-    return { data: [], error: null };
-  }
-
-  const { data: all } = await listBookings(supabase, {});
-  return {
-    data: all.filter((b) => ids.includes(b.id)),
-    error: null,
-  };
+  return listBookings(supabase, { customerId, limit: 50 });
 }

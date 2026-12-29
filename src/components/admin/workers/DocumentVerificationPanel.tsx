@@ -63,6 +63,7 @@ function DocumentSlotCard({
   const [previewError, setPreviewError] = useState(false);
 
   const hasFile = Boolean(slot.url);
+  const previewUnavailable = Boolean(slot.previewUnavailable);
   const previewUrl = slot.url ? toPreviewUrl(slot.url) : null;
   const fileName = slot.url ? fileNameFromUrl(slot.url) : null;
   const canReview =
@@ -122,7 +123,11 @@ function DocumentSlotCard({
         <div>
           <p className="font-semibold text-homigo-primary">{slot.label}</p>
           <p className="mt-1 text-sm text-slate-600">
-            {hasFile ? `Uploaded — ${fileName}` : "Missing"}
+            {hasFile
+              ? `Uploaded — ${fileName}`
+              : previewUnavailable
+                ? "Uploaded — preview unavailable"
+                : "Missing"}
           </p>
           <span
             className={`mt-2 inline-block rounded-full px-3 py-1 text-xs font-medium ${statusBadgeClass(slot.verificationStatus)}`}
@@ -167,7 +172,11 @@ function DocumentSlotCard({
         )}
       </div>
 
-      {!hasFile ? (
+      {previewUnavailable ? (
+        <p className="mt-4 rounded-lg border bg-white px-4 py-3 text-sm text-slate-600">
+          Document preview is unavailable. Refresh this page to try again.
+        </p>
+      ) : !hasFile ? (
         <p className="mt-4 text-sm text-slate-500">No file uploaded.</p>
       ) : (
         <div className="mt-4 space-y-3">
@@ -188,6 +197,10 @@ function DocumentSlotCard({
                 className="max-h-64 w-full object-contain"
                 onError={() => setPreviewError(true)}
               />
+            </div>
+          ) : previewError ? (
+            <div className="rounded-lg border bg-white p-4 text-sm text-slate-600">
+              Document preview is unavailable. Refresh this page to try again.
             </div>
           ) : (
             <div className="rounded-lg border bg-white p-4 text-sm text-slate-600">

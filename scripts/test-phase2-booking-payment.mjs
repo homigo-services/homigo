@@ -624,7 +624,7 @@ try {
       customerMobile: "9000000001",
       notificationType: "customer_payment_success",
       whatsappBody: "paid",
-      smsBody: "paid",
+      sms: { kind: "payment_success", ref: "PHASE2" },
     });
     const { data: booking } = await supabase.from("booking").select("payment_status").eq("id", bookingId).single();
     log(

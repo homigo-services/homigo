@@ -1,15 +1,54 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { WhatsappConversation } from "./types";
+import { conversationProtectedFromInactivity } from "./active-booking-support";
 import {
   freshOnboardingContext,
+  getConversationByMobile,
   updateConversation,
   type ConversationContext,
 } from "./conversation";
 import { buildLanguagePreservingRestartContext } from "./context-builders";
 import { isValidPreferredLanguage } from "./messages";
+import { preserveCustomerSession } from "./session-store";
 
-/** Customer booking conversation inactivity window (24 hours). */
-export const CONVERSATION_INACTIVITY_MS = 24 * 60 * 60 * 1000;
+/** Homigo internal booking-chat inactivity window. Separate from Meta's 24-hour messaging window. */
+export const CONVERSATION_INACTIVITY_MS = 30 * 60 * 1000;
+
+/** Meta WhatsApp customer-service window for free-form replies. */
+export const WHATSAPP_CUSTOMER_CARE_WINDOW_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * A webhook can arrive long after the customer sent it. If that send time is
+ * more than this far behind the open booking's last activity, it must not
+ * edit address, PIN, or state.
+ */
+export const DELAYED_INBOUND_GRACE_MS = 15 * 60 * 1000;
+
+/** One late-message notice per conversation, so a Meta replay burst does not spam the phone. */
+export const DELAYED_NOTICE_COOLDOWN_MS = 10 * 60 * 1000;
+
+export function shouldSendDelayedNotice(
+  lastNoticeAt: string | null | undefined,
+  nowMs = Date.now(),
+): boolean {
+  if (!lastNoticeAt?.trim()) return true;
+  const parsed = Date.parse(lastNoticeAt);
+  if (!Number.isFinite(parsed)) return true;
+  return nowMs - parsed >= DELAYED_NOTICE_COOLDOWN_MS;
+}
+
+export function isDelayedInboundText(
+  messageTimestampSec: string | number | null | undefined,
+  lastActivityAt: Date | null,
+): boolean {
+  if (!lastActivityAt || Number.isNaN(lastActivityAt.getTime()) || lastActivityAt.getTime() <= 0) {
+    return false;
+  }
+  const raw = Number(messageTimestampSec);
+  if (!Number.isFinite(raw) || raw <= 0) return false;
+  const sentAtMs = raw > 10_000_000_000 ? raw : raw * 1000;
+  return lastActivityAt.getTime() - sentAtMs > DELAYED_INBOUND_GRACE_MS;
+}
 
 function ctxOf(conversation: WhatsappConversation): ConversationContext {
   return (conversation.context ?? {}) as ConversationContext;
@@ -72,26 +111,56 @@ export function getConversationExpiresAt(conversation: WhatsappConversation): Da
 }
 
 /**
- * Boundary: <= 24h continues; > 24h expires.
- * Exactly 24h after last activity is NOT expired.
+ * Boundary: less than 30 minutes continues; 30 minutes or more expires.
+ * Decision uses last customer activity, not a previously stored 24-hour expires_at.
  */
 export function isConversationInactiveExpired(
   lastActivityAt: Date,
   nowMs: number = Date.now(),
 ): boolean {
   const elapsed = nowMs - lastActivityAt.getTime();
-  return elapsed > CONVERSATION_INACTIVITY_MS;
+  return elapsed >= CONVERSATION_INACTIVITY_MS;
 }
 
 export function isConversationExpired(
   conversation: WhatsappConversation,
   nowMs: number = Date.now(),
 ): boolean {
-  const expiresAt = getConversationExpiresAt(conversation);
-  if (!Number.isNaN(expiresAt.getTime())) {
-    return nowMs > expiresAt.getTime();
-  }
+  if (conversationProtectedFromInactivity(conversation)) return false;
   return isConversationInactiveExpired(getLastCustomerActivityAt(conversation), nowMs);
+}
+
+export function isWithinWhatsAppCustomerCareWindow(
+  lastActivityAt: Date,
+  nowMs: number = Date.now(),
+): boolean {
+  if (Number.isNaN(lastActivityAt.getTime()) || lastActivityAt.getTime() <= 0) {
+    return false;
+  }
+  return nowMs - lastActivityAt.getTime() < WHATSAPP_CUSTOMER_CARE_WINDOW_MS;
+}
+
+export function expiredConversationAction(
+  greeting: boolean,
+): "show_main_menu" | "guide_to_main_menu" {
+  return greeting ? "show_main_menu" : "guide_to_main_menu";
+}
+
+/**
+ * Free-form WhatsApp is allowed only inside Meta's 24-hour customer-service window.
+ * This is independent of Homigo's 30-minute booking-chat timeout.
+ */
+export async function customerCareWindowAllowsFreeForm(
+  supabase: SupabaseClient,
+  mobile: string,
+  nowMs: number = Date.now(),
+): Promise<boolean> {
+  const conversation = await getConversationByMobile(supabase, mobile);
+  if (!conversation.data) return false;
+  return isWithinWhatsAppCustomerCareWindow(
+    getLastCustomerActivityAt(conversation.data),
+    nowMs,
+  );
 }
 
 export function conversationHasStaleBookingContext(ctx: ConversationContext): boolean {
@@ -179,7 +248,7 @@ async function persistActivityFields(
 }
 
 /**
- * Sliding window: each genuine inbound customer message moves expires_at to now+24h.
+ * Sliding window: each genuine inbound customer message moves expires_at to now+30m.
  * Idempotent per Meta message id. Does not run for webhook duplicates (claimed earlier).
  */
 export async function refreshConversationActivity(
@@ -222,7 +291,7 @@ export async function resetExpiredConversation(
   supabase: SupabaseClient,
   conversation: WhatsappConversation,
   messageId: string,
-  options?: { languageConfirmed?: boolean },
+  options?: { languageConfirmed?: boolean; now?: Date },
 ): Promise<{ data: WhatsappConversation | null; didReset: boolean; error: string | null }> {
   const ctx = ctxOf(conversation);
 
@@ -237,7 +306,7 @@ export async function resetExpiredConversation(
     options?.languageConfirmed ||
     (typeof ctx.language_confirmed_at === "string" &&
       ctx.language_confirmed_at.trim().length > 0);
-  const now = new Date();
+  const now = options?.now ?? new Date();
   const nowIso = now.toISOString();
   const expiresIso = computeExpiresAt(now).toISOString();
   const previousState = conversation.state;
@@ -260,6 +329,18 @@ export async function resetExpiredConversation(
         customer_last_activity_at: nowIso,
         customer_expires_at: expiresIso,
       });
+
+  await preserveCustomerSession(supabase, {
+    customerId: conversation.customer_id,
+    conversationId: conversation.id,
+    bookingId: conversation.booking_id,
+    serviceRequestId: conversation.service_request_id,
+    state: previousState,
+    context: ctx,
+    reason: "inactivity",
+    nextState,
+    nextContext,
+  });
 
   const result = await persistActivityFields(supabase, conversation, {
     state: nextState,
@@ -294,7 +375,7 @@ export interface ApplyInactivityResult {
 }
 
 /**
- * Apply 24h inactivity reset before customer FSM routing.
+ * Apply 30-minute inactivity reset before customer FSM routing.
  * Worker OTP/offer handling must run before this so dual-role numbers are not stolen.
  */
 export async function applyConversationInactivityIfNeeded(
@@ -302,17 +383,18 @@ export async function applyConversationInactivityIfNeeded(
   conversation: WhatsappConversation,
   mobile: string,
   messageId: string,
-  options?: { languageConfirmed?: boolean },
+  options?: { languageConfirmed?: boolean; now?: Date },
 ): Promise<ApplyInactivityResult> {
   const ctx = ctxOf(conversation);
   if (ctx.inactivity_reset_message_id === messageId) {
     return { conversation, didReset: false, expired: false };
   }
 
-  const now = new Date();
+  const now = options?.now ?? new Date();
   const lastActivity = getLastCustomerActivityAt(conversation);
-  const expiresAt = getConversationExpiresAt(conversation);
-  const expired = isConversationExpired(conversation, now.getTime());
+  const expiresAt = computeExpiresAt(lastActivity);
+  const protectedActive = conversationProtectedFromInactivity(conversation);
+  const expired = !protectedActive && isConversationExpired(conversation, now.getTime());
 
   logConversationDecision({
     mobile,
@@ -323,6 +405,10 @@ export async function applyConversationInactivityIfNeeded(
     action: expired ? "reset" : "continue",
   });
 
+  if (protectedActive) {
+    return { conversation, didReset: false, expired: false };
+  }
+
   if (!expired) {
     return { conversation, didReset: false, expired: false };
   }
@@ -331,7 +417,7 @@ export async function applyConversationInactivityIfNeeded(
     supabase,
     conversation,
     messageId,
-    options,
+    { ...options, now },
   );
   if (reset.error) {
     console.error("[whatsapp] inactivity reset failed:", reset.error);

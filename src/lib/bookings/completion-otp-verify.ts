@@ -6,12 +6,24 @@ import {
   type VerifyCompletionOtpError,
 } from "@/lib/bookings/completion-otp";
 import { getConversationForCustomer, updateConversation } from "@/lib/whatsapp/conversation";
+import {
+  buildPaymentSelectionContext,
+  type ConversationContext,
+} from "@/lib/whatsapp/conversation-context";
 import { normalizeWhatsAppMobile } from "@/lib/whatsapp/parser";
-import { sendWhatsAppText } from "@/lib/whatsapp/client";
+import {
+  deliverDurableWhatsApp,
+  sendWhatsAppButtons,
+  sendWhatsAppText,
+} from "@/lib/whatsapp/client";
 import {
   completionVerifiedMessage,
+  paymentModeAlreadySelectedMessage,
+  paymentModeButtons,
+  paymentModePromptBody,
   paymentModeMenu,
 } from "@/lib/whatsapp/completion-messages";
+import { resolveCollectableAmount } from "@/lib/finance/collectable";
 
 export interface WorkerVerifyCompletionOtpResult {
   ok: boolean;
@@ -25,19 +37,24 @@ export interface WorkerVerifyCompletionOtpResult {
 async function syncCustomerPaymentSelectionConversation(
   supabase: SupabaseClient,
   input: { bookingId: string; customerId: string; mobile?: string },
-): Promise<void> {
+): Promise<boolean> {
   const conv = await getConversationForCustomer(supabase, {
     mobile: input.mobile,
     customerId: input.customerId,
   });
 
   const now = new Date().toISOString();
-  const nextContext = {
-    ...((conv.data?.context as Record<string, unknown> | undefined) ?? {}),
-    phase: "payment_selection",
-    booking_id: input.bookingId,
-    otp_verified_at: now,
-  };
+  const currentContext =
+    (conv.data?.context as ConversationContext | undefined) ?? {};
+  const explicitMode = String(currentContext.payment_mode ?? "").toLowerCase();
+  const paymentModeWasExplicitlySelected =
+    Boolean(currentContext.payment_mode_selected_at) &&
+    (explicitMode === "cash" || explicitMode === "upi");
+  const nextContext = buildPaymentSelectionContext(
+    currentContext,
+    input.bookingId,
+    now,
+  );
 
   if (conv.data) {
     await updateConversation(supabase, conv.data.id, {
@@ -72,6 +89,8 @@ async function syncCustomerPaymentSelectionConversation(
       updated_at: now,
     })
     .eq("customer_id", input.customerId);
+
+  return paymentModeWasExplicitlySelected;
 }
 
 /** Worker submits completion OTP — unlocks customer payment selection on success. */
@@ -100,7 +119,7 @@ export async function executeWorkerCompletionOtpVerification(
 
   const { data: booking } = await supabase
     .from("booking")
-    .select("customer_id")
+    .select("customer_id, Payment_mode, final_amount, base_amount, lead_charge")
     .eq("id", input.bookingId)
     .maybeSingle();
 
@@ -127,7 +146,7 @@ export async function executeWorkerCompletionOtpVerification(
     ? customer.preferred_language
     : "mr") as CustomerPreferredLanguage;
 
-  await syncCustomerPaymentSelectionConversation(supabase, {
+  const paymentModeWasExplicitlySelected = await syncCustomerPaymentSelectionConversation(supabase, {
     bookingId: input.bookingId,
     customerId,
     mobile,
@@ -137,8 +156,30 @@ export async function executeWorkerCompletionOtpVerification(
     return { ok: true, alreadyVerified: true, paymentUnlocked: true, customerNotified: false };
   }
 
-  const body = `${completionVerifiedMessage(lang)}\n\n${paymentModeMenu(lang)}`;
-  const send = await sendWhatsAppText(mobile, body);
+  const storedMode = String(booking.Payment_mode ?? "").trim().toLowerCase();
+  const selectedMode = storedMode === "cash" || storedMode === "upi" ? storedMode : null;
+  const bookingRef = input.bookingId.replace(/-/g, "").slice(0, 8).toUpperCase();
+  const completionNotice = completionVerifiedMessage(lang);
+  const collectable = await resolveCollectableAmount(supabase, booking);
+  const selectedPaymentNotice = selectedMode && paymentModeWasExplicitlySelected
+    ? `${completionNotice}\n\n${paymentModeAlreadySelectedMessage(lang, {
+        bookingRef,
+        mode: selectedMode,
+        amount: collectable,
+      })}`
+    : null;
+  const body = selectedPaymentNotice ?? `${completionNotice}\n\n${paymentModePromptBody(lang)}`;
+  const fallbackBody = selectedPaymentNotice ?? `${completionNotice}\n\n${paymentModeMenu(lang, collectable)}`;
+  const send = await deliverDurableWhatsApp({
+    supabase,
+    key: `completion-verified:${input.bookingId}`,
+    kind: "completion_verified",
+    send: () => selectedMode
+      ? sendWhatsAppText(mobile, body, { outbox: false })
+      : sendWhatsAppButtons(mobile, body, paymentModeButtons(collectable), fallbackBody, {
+          outbox: false,
+        }),
+  });
 
   return {
     ok: true,

@@ -5,8 +5,8 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { ImportWorkerModal } from "@/components/admin/workers/ImportWorkerModal";
 import { WorkerStatusDisplay } from "@/components/admin/workers/WorkerStatusBadge";
 import { WorkerPhoto } from "@/components/admin/workers/WorkerPhoto";
-import { supabase } from "@/lib/supabase";
-import { getWorkersClient } from "@/lib/workers/client-api";
+import { fixtureWorkerRecord, isUiFixtureClient } from "@/lib/dev/ui-fixture";
+import { fetchAdminServiceCatalog, getWorkersClient } from "@/lib/workers/client-api";
 import {
   formatServicesLabel,
   getWorkerDisplayStatus,
@@ -16,7 +16,6 @@ import {
   matchesWorkerSearch,
 } from "@/lib/workers/helpers";
 import { countWorkersByDisplayStatus, getWorkerStats } from "@/lib/workers/status";
-import { fetchServiceCatalog } from "@/lib/workers/service-resolver";
 import type { Worker } from "@/lib/workers/types";
 
 export default function WorkersPage() {
@@ -37,6 +36,14 @@ export default function WorkersPage() {
     else setLoading(true);
     setFetchError(null);
 
+    if (isUiFixtureClient()) {
+      setWorkers([fixtureWorkerRecord()]);
+      setServiceOptions(["AC Technician"]);
+      setLoading(false);
+      setRefreshing(false);
+      return;
+    }
+
     const { data, error } = await getWorkersClient();
 
     if (error) {
@@ -56,9 +63,10 @@ export default function WorkersPage() {
   }, [fetchWorkers]);
 
   useEffect(() => {
-    fetchServiceCatalog(supabase).then(({ data }) => {
+    if (isUiFixtureClient()) return;
+    fetchAdminServiceCatalog().then(({ data }) => {
       if (data.length > 0) {
-        setServiceOptions(data.map((s) => s.name));
+        setServiceOptions(data.map((service) => service.name));
       }
     });
   }, []);

@@ -21,8 +21,10 @@ export const navItems = [
   { label: "Service Requests", href: "/admin/service-requests", icon: "requests" },
   { label: "Customers", href: "/admin/customers", icon: "customers" },
   { label: "Workers", href: "/admin/workers", icon: "workers" },
+  { label: "Areas", href: "/admin/areas", icon: "settings" },
   { label: "Rate Cards", href: "/admin/rate-cards", icon: "payments" },
   { label: "Payments", href: "/admin/payments", icon: "payments" },
+  { label: "Finance", href: "/admin/finance", icon: "payments" },
   { label: "Reports", href: "/admin/reports", icon: "reports" },
   { label: "Settings", href: "/admin/settings", icon: "settings" },
 ] as const;

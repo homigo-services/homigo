@@ -1,0 +1,17 @@
+-- Review only. Do not run this against hosted Supabase.
+-- Homigo keeps customer, booking, address, payment, worker, and webhook rows.
+-- This file does not contain DELETE, TRUNCATE, or UPDATE statements.
+--
+-- Obsolete chatbot behaviour was removed from the application code.
+-- Historical WhatsApp messages, if migration 022 is later applied, stay in
+-- public.whatsapp_messages. Do not delete them from this script.
+--
+-- Tables that must stay:
+--   public.customers
+--   public.booking
+--   public."service-request"
+--   public.whatsapp_conversations
+--   public.whatsapp_processed_events
+--   public.workers
+--   public.notification_records
+--   public.booking_online_payments

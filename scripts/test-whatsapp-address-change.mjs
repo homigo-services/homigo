@@ -4,6 +4,8 @@
  */
 
 import { extractBookingIntent } from "../src/lib/whatsapp/intent-extract.ts";
+import { parseWhatsAppWebhook } from "../src/lib/whatsapp/parser.ts";
+import { isDelayedInboundText } from "../src/lib/whatsapp/conversation-inactivity.ts";
 import {
   classifyCustomerIntent,
   classifyCustomerUtterance,
@@ -14,6 +16,7 @@ import { looksLikeAddressChangeIntent } from "../src/lib/whatsapp/address-change
 import {
   currentLocationFromParts,
   mergeCurrentLocation,
+  messageHasLocationPayload,
   nextLocationResponseKind,
   resolveServiceAreaStatus,
 } from "../src/lib/whatsapp/location-correction.ts";
@@ -337,6 +340,167 @@ function run() {
       String(afterMaza.current.area ?? "").toLowerCase() !== "maza" &&
       resolveServiceAreaStatus({ pincode: "410501" }) === "outside",
     JSON.stringify({ extracted: mazaPin, next: afterMaza.current }),
+  );
+
+  const savedPalghar = currentLocationFromParts({
+    area: "Palghar",
+    pincode: "401404",
+    addressLine: "Flat 403, Indiabulls Greens, Palghar, 401404",
+    flatNumber: "403",
+    buildingName: "Indiabulls Greens",
+  });
+  const icebreakers = [
+    ["en", "Hello! I am interested in learning more about your business."],
+    ["mr", "नमस्कार! मला तुमच्या business बद्दल अधिक जाणून घ्यायचे आहे."],
+    ["hi", "Hello, mujhe aapke business ke baare mein jaanna hai"],
+  ];
+  for (const [lang, phrase] of icebreakers) {
+    const extracted = extract(phrase, {
+      state: "worker_assignment",
+      phase: "worker_matching_pending",
+      knownArea: "Palghar",
+      knownPincode: "401404",
+      collectingField: null,
+    });
+    const merged = mergeCurrentLocation({
+      current: savedPalghar,
+      incoming: { ...extracted, area: extracted.area ?? "Business" },
+      text: phrase,
+      isCorrection: true,
+    });
+    log(
+      `${lang}: icebreaker does not become locality Business`,
+      !extracted.area &&
+        !extracted.pincode &&
+        !extracted.isCorrection &&
+        merged.changed === false &&
+        merged.current.area === "Palghar" &&
+        merged.current.pincode === "401404" &&
+        merged.askFor == null,
+      JSON.stringify({ extracted, area: merged.current.area, pin: merged.current.pincode, askFor: merged.askFor }),
+    );
+  }
+
+  const alreadyPin = [
+    ["en", "I already sent the pincode"],
+    ["mr", "पिनकोड दिला आहे"],
+    ["hi", "Dila ahe pincode"],
+  ];
+  for (const [lang, phrase] of alreadyPin) {
+    const extracted = extract(phrase, {
+      state: "pincode_collection",
+      phase: "booking",
+      knownArea: "Palghar",
+      knownPincode: "401404",
+      collectingField: "pincode",
+    });
+    const merged = mergeCurrentLocation({
+      current: savedPalghar,
+      incoming: extracted,
+      text: phrase,
+      isCorrection: false,
+    });
+    log(
+      `${lang}: already-sent PIN keeps Palghar 401404`,
+      !extracted.area &&
+        !extracted.pincode &&
+        !extracted.invalidPincode &&
+        merged.changed === false &&
+        merged.current.area === "Palghar" &&
+        merged.current.pincode === "401404" &&
+        merged.askFor == null,
+      JSON.stringify({ extracted, pin: merged.current.pincode, askFor: merged.askFor }),
+    );
+  }
+
+  const stillPalghar = extract("Palghar 401404", {
+    state: "worker_assignment",
+    knownArea: "Palghar",
+    knownPincode: "401404",
+  });
+  log(
+    "real Palghar 401404 is still a location",
+    stillPalghar.area === "Palghar" && stillPalghar.pincode === "401404",
+    JSON.stringify(stillPalghar),
+  );
+
+  const rateCardAcceptedAt = new Date(1797430254 * 1000);
+  const icebreakerPayload = {
+    object: "whatsapp_business_account",
+    entry: [
+      {
+        changes: [
+          {
+            field: "messages",
+            value: {
+              messaging_product: "whatsapp",
+              messages: [
+                {
+                  from: "910000000000",
+                  id: "wamid.TEST_ICEBREAKER",
+                  timestamp: "1797359745",
+                  type: "text",
+                  text: {
+                    body: "Hello! I am interested in learning more about your business.",
+                  },
+                },
+              ],
+            },
+          },
+        ],
+      },
+    ],
+  };
+  const icebreakerMessage = parseWhatsAppWebhook(icebreakerPayload).messages[0];
+  const bookingOpts = {
+    state: "worker_assignment",
+    phase: "worker_matching_pending",
+    knownArea: "Palghar",
+    knownPincode: "401404",
+    collectingField: null,
+  };
+  const iceExtracted = extract(icebreakerMessage.textBody, bookingOpts);
+  const iceMerged = mergeCurrentLocation({
+    current: savedPalghar,
+    incoming: iceExtracted,
+    text: icebreakerMessage.textBody,
+    isCorrection: Boolean(iceExtracted.isCorrection),
+  });
+  const alreadyExtracted = extract("Dila ahe pincode", {
+    ...bookingOpts,
+    state: "pincode_collection",
+    collectingField: "pincode",
+  });
+  const alreadyMerged = mergeCurrentLocation({
+    current: iceMerged.current,
+    incoming: alreadyExtracted,
+    text: "Dila ahe pincode",
+    isCorrection: false,
+  });
+  log(
+    "webhook sequence: late icebreaker then Dila ahe keeps Palghar 401404",
+    icebreakerMessage.type === "text" &&
+      icebreakerMessage.textBody ===
+        "Hello! I am interested in learning more about your business." &&
+      isDelayedInboundText(icebreakerMessage.timestamp, rateCardAcceptedAt) &&
+      !messageHasLocationPayload(iceExtracted) &&
+      !iceExtracted.area &&
+      iceMerged.current.area === "Palghar" &&
+      iceMerged.current.pincode === "401404" &&
+      iceMerged.changed === false &&
+      alreadyMerged.current.area === "Palghar" &&
+      alreadyMerged.current.pincode === "401404" &&
+      alreadyMerged.changed === false,
+    JSON.stringify({
+      type: icebreakerMessage.type,
+      delayed: isDelayedInboundText(icebreakerMessage.timestamp, rateCardAcceptedAt),
+      area: alreadyMerged.current.area,
+      pin: alreadyMerged.current.pincode,
+    }),
+  );
+  log(
+    "live Hi is not treated as a delayed webhook",
+    isDelayedInboundText("1797429908", new Date(1797429908 * 1000 - 5000)) === false,
   );
 
   const failed = tests.filter((t) => !t.ok);

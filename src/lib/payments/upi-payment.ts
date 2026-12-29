@@ -68,10 +68,10 @@ export async function initiateUpiPaymentForBooking(
     return { ok: false, error: eligibility };
   }
 
-  const expectedAmount = expectedUpiAmountInr();
+  const expectedAmount = Number(booking.final_amount ?? 0) || expectedUpiAmountInr();
   const amountError = assertPaymentAmountAndCurrency({
     expectedAmountInr: expectedAmount,
-    amountInr: input.amountInr,
+    amountInr: input.amountInr ?? expectedAmount,
     currency: "INR",
   });
   if (amountError) return { ok: false, error: amountError };
@@ -224,6 +224,38 @@ async function healPaidPaymentRow(
 
 type CompletionRpcResult = { ok?: boolean; already?: boolean; error?: string };
 
+async function postOnlineFinanceIfEligible(
+  supabase: SupabaseClient,
+  bookingId: string,
+  alreadyCompleted: boolean,
+) {
+  if (alreadyCompleted) {
+    const activation = await supabase
+      .from("finance_settings")
+      .select("activated_at")
+      .eq("id", 1)
+      .maybeSingle();
+    const activatedAt = activation.data?.activated_at
+      ? new Date(String(activation.data.activated_at)).getTime()
+      : null;
+    if (activatedAt == null || !Number.isFinite(activatedAt)) return;
+    const booking = await supabase
+      .from("booking")
+      .select("payment_received_at")
+      .eq("id", bookingId)
+      .maybeSingle();
+    const receivedAt = booking.data?.payment_received_at
+      ? new Date(String(booking.data.payment_received_at)).getTime()
+      : null;
+    if (receivedAt == null || !Number.isFinite(receivedAt) || receivedAt < activatedAt) return;
+  }
+  const { postBookingFinancialCollection } = await import("@/lib/finance/posting");
+  await postBookingFinancialCollection(supabase, {
+    bookingId,
+    paymentMode: "upi",
+  });
+}
+
 let completionRpcUnavailable = false;
 
 export async function markBookingPaymentCompleted(
@@ -237,19 +269,34 @@ export async function markBookingPaymentCompleted(
     customerId?: string;
   },
 ): Promise<{ ok: boolean; alreadyCompleted?: boolean; error?: PaymentCompletionError }> {
+  const rpcArgs = {
+    p_booking_id: input.bookingId,
+    p_provider_payment_id: input.providerPaymentId ?? null,
+    p_webhook_event_id: input.webhookEventId ?? null,
+    p_amount_paise: input.amountPaise ?? null,
+    p_currency: input.currency ?? null,
+    p_customer_id: input.customerId ?? null,
+  };
+
+  const v2 = await supabase.rpc("complete_booking_after_online_payment_v2", rpcArgs);
+  if (!v2.error) {
+    const payload = (v2.data ?? {}) as CompletionRpcResult;
+    if (payload.ok) {
+      await postOnlineFinanceIfEligible(supabase, input.bookingId, payload.already === true);
+      return { ok: true, alreadyCompleted: payload.already === true };
+    }
+    if (payload.error) {
+      return { ok: false, error: payload.error as PaymentCompletionError };
+    }
+  }
+
   if (!completionRpcUnavailable) {
-    const rpc = await supabase.rpc("complete_booking_after_online_payment", {
-      p_booking_id: input.bookingId,
-      p_provider_payment_id: input.providerPaymentId ?? null,
-      p_webhook_event_id: input.webhookEventId ?? null,
-      p_amount_paise: input.amountPaise ?? null,
-      p_currency: input.currency ?? null,
-      p_customer_id: input.customerId ?? null,
-    });
+    const rpc = await supabase.rpc("complete_booking_after_online_payment", rpcArgs);
 
     if (!rpc.error) {
       const payload = (rpc.data ?? {}) as CompletionRpcResult;
       if (payload.ok) {
+        await postOnlineFinanceIfEligible(supabase, input.bookingId, payload.already === true);
         return { ok: true, alreadyCompleted: payload.already === true };
       }
       if (payload.error) {
@@ -336,7 +383,6 @@ export async function markBookingPaymentCompleted(
       updated_at: now,
     })
     .eq("id", input.bookingId)
-    .eq("otp_verified", true)
     .neq("payment_status", "completed")
     .neq("booking_status", "cancelled")
     .select("id")
@@ -382,5 +428,6 @@ export async function markBookingPaymentCompleted(
   }
 
   await syncServiceRequestCompleted(supabase, booking.sevice_request_id);
+  await postOnlineFinanceIfEligible(supabase, input.bookingId, false);
   return { ok: true };
 }

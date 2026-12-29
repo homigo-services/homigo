@@ -11,12 +11,17 @@ import type { BookingStatus } from "@/lib/bookings/types";
 import {
   requireAdminApiAccess,
 } from "@/lib/workers/api-auth";
+import { fixtureBookingDetail, isUiFixtureMode } from "@/lib/dev/ui-fixture";
 
 interface RouteContext {
   params: Promise<{ id: string }>;
 }
 
 export async function GET(request: Request, context: RouteContext) {
+  if (isUiFixtureMode()) {
+    const { id } = await context.params;
+    return NextResponse.json({ success: true, booking: fixtureBookingDetail(id) });
+  }
   const denied = await requireAdminApiAccess(request);
   if (denied) return denied;
 

@@ -1,7 +1,22 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { MOCK_NOTIFICATION_MARKER } from "@/lib/env/runtime";
-import { sendSmsText } from "@/lib/sms/client";
-import { sendWhatsAppText } from "@/lib/whatsapp/client";
+import {
+  isSmsFallbackEnabled,
+  isWhatsappMockSendEnabled,
+  MOCK_NOTIFICATION_MARKER,
+} from "@/lib/env/runtime";
+import { sendSmsTemplate } from "@/lib/sms/client";
+import { customerSmsTemplateRequest, type CustomerSmsTemplate } from "@/lib/sms/dlt-templates";
+import { classifyWhatsAppProviderResult, sendWhatsAppText } from "@/lib/whatsapp/client";
+import { customerCareWindowAllowsFreeForm } from "@/lib/whatsapp/conversation-inactivity";
+import {
+  beginWhatsAppEffect,
+  currentWebhookLease,
+  finishWhatsAppEffect,
+  isWebhookRpcMissing,
+  markWebhookDeliveryAmbiguous,
+  parseRpcObject,
+  WebhookOwnershipLost,
+} from "@/lib/whatsapp/webhook-lease";
 import {
   notificationStoreFieldsFromSend,
   shouldSkipNotificationResend,
@@ -42,6 +57,43 @@ async function upsertCustomerNotificationRecord(
   },
 ): Promise<"inserted" | "updated" | "skipped"> {
   const now = new Date().toISOString();
+  const lease = currentWebhookLease();
+  if (lease?.lost) throw new WebhookOwnershipLost();
+  if (typeof supabase.rpc !== "function") {
+    if (lease) throw new WebhookOwnershipLost();
+  } else {
+    const fenced = await supabase.rpc("upsert_customer_notification_as_owner", {
+      p_message_id: lease?.messageId ?? null,
+      p_token: lease?.token ?? "notification",
+      p_booking_id: input.bookingId,
+      p_customer_id: input.customerId ?? null,
+      p_worker_id: input.workerId ?? null,
+      p_channel: input.channel,
+      p_notification_type: input.notificationType,
+      p_idempotency_key: input.idempotencyKey,
+      p_status: input.status,
+      p_provider_message_id: input.providerMessageId ?? null,
+      p_error_message: input.errorMessage ?? null,
+      p_mocked: input.mocked === true,
+    });
+    if (!fenced.error) {
+      const body = parseRpcObject(fenced.data);
+      if (body?.error === "ownership_lost") throw new WebhookOwnershipLost();
+      if (body?.ok === true) {
+        if (body.preserved === true) return "skipped";
+        return body.created === true ? "inserted" : "updated";
+      }
+      throw new Error(String(body?.error ?? "notification record failed"));
+    }
+    if (lease) {
+      if (isWebhookRpcMissing(fenced.error.message)) throw new WebhookOwnershipLost();
+      throw new Error(fenced.error.message);
+    }
+    if (!isWebhookRpcMissing(fenced.error.message)) {
+      throw new Error(fenced.error.message);
+    }
+  }
+
   const { data: existing } = await supabase
     .from("notification_records")
     .select("id, status, provider_message_id, error_message, sent_at")
@@ -124,6 +176,7 @@ export async function notifyCustomerChannel(
     channel: "whatsapp" | "sms";
     notificationType: CustomerNotificationType;
     body: string;
+    sms?: CustomerSmsTemplate;
   },
 ): Promise<CustomerNotifyResult> {
   const idempotencyKey = customerNotificationIdempotencyKey({
@@ -132,10 +185,59 @@ export async function notifyCustomerChannel(
     channel: input.channel,
   });
 
-  const send =
-    input.channel === "whatsapp"
-      ? await sendWhatsAppText(input.customerMobile, input.body)
-      : await sendSmsText(input.customerMobile, input.body);
+  const gate = await beginWhatsAppEffect(supabase, {
+    key: idempotencyKey,
+    kind: input.notificationType,
+    recordId: input.bookingId,
+  });
+  if (gate.action === "unavailable") {
+    return { notified: false, skipped: false, failed: true, mocked: false };
+  }
+  if (gate.action === "skip") {
+    return { notified: false, skipped: true, failed: false, mocked: false };
+  }
+
+  if (
+    input.channel === "whatsapp" &&
+    !isWhatsappMockSendEnabled() &&
+    !(await customerCareWindowAllowsFreeForm(supabase, input.customerMobile))
+  ) {
+    if (gate.action === "send") {
+      await finishWhatsAppEffect(supabase, gate.key, "failed", null);
+    }
+    return {
+      notified: false,
+      skipped: false,
+      failed: true,
+      mocked: false,
+    };
+  }
+
+  const send = input.channel === "whatsapp"
+    ? await sendWhatsAppText(input.customerMobile, input.body, { outbox: false })
+    : await sendCustomerTemplateSms(input.customerMobile, input.sms);
+  if (gate.action === "send") {
+    const outcome = classifyWhatsAppProviderResult({
+      ok: send.ok,
+      error: send.error,
+      statusCode: "statusCode" in send && typeof send.statusCode === "number" ? send.statusCode : undefined,
+    });
+    if (outcome === "sent") {
+      if (send.messageId) {
+        await supabase.rpc("note_whatsapp_effect_accepted", {
+          p_key: gate.key,
+          p_token: currentWebhookLease()?.token ?? "notification",
+          p_provider_message_id: send.messageId,
+        });
+      }
+      await finishWhatsAppEffect(supabase, gate.key, "sent", send.messageId ?? null);
+    } else if (outcome === "failed") {
+      await finishWhatsAppEffect(supabase, gate.key, "failed", null);
+    } else {
+      markWebhookDeliveryAmbiguous();
+      return { notified: false, skipped: true, failed: false, mocked: Boolean(send.mocked) };
+    }
+  }
   const stored = notificationStoreFieldsFromSend(send);
 
   const outcome = await upsertCustomerNotificationRecord(supabase, {
@@ -172,7 +274,7 @@ export async function notifyCustomerWhatsAppAndSms(
     customerMobile: string;
     notificationType: CustomerNotificationType;
     whatsappBody: string;
-    smsBody: string;
+    sms: CustomerSmsTemplate;
   },
 ): Promise<{ whatsapp: CustomerNotifyResult; sms: CustomerNotifyResult }> {
   const whatsapp = await notifyCustomerChannel(supabase, {
@@ -180,10 +282,24 @@ export async function notifyCustomerWhatsAppAndSms(
     channel: "whatsapp",
     body: input.whatsappBody,
   });
-  const sms = await notifyCustomerChannel(supabase, {
-    ...input,
-    channel: "sms",
-    body: input.smsBody,
-  });
+  const sms = whatsapp.failed && isSmsFallbackEnabled()
+    ? await notifyCustomerChannel(supabase, {
+        ...input,
+        channel: "sms",
+        body: input.whatsappBody,
+        sms: input.sms,
+      })
+    : { notified: false, skipped: true, failed: false, mocked: false };
   return { whatsapp, sms };
+}
+
+async function sendCustomerTemplateSms(
+  to: string,
+  template: CustomerSmsTemplate | undefined,
+): Promise<{ ok: boolean; mocked?: boolean; messageId?: string; error?: string }> {
+  if (!template) {
+    return { ok: false, error: "MSG91 template not configured" };
+  }
+  const request = customerSmsTemplateRequest(template);
+  return sendSmsTemplate(to, request.envName, request.variables);
 }

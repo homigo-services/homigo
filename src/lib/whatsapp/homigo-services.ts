@@ -1,6 +1,12 @@
 /** Homigo WhatsApp booking — canonical service catalog (fixed order). */
 import type { CustomerPreferredLanguage } from "@/lib/customers/types";
 
+export {
+  HOMIGO_WHATSAPP_MENU_DISPLAY_NAMES,
+  HOMIGO_WHATSAPP_MENU_OPTIONS,
+} from "./service-catalog-map";
+
+/** Existing catalog names used by seed data and older booking fixtures. */
 export const HOMIGO_BOOKING_SERVICE_NAMES = [
   "AC Technician",
   "Electrician",

@@ -8,17 +8,21 @@ import {
   verifyWorkersImportSecret,
 } from "@/lib/workers/api-auth";
 import { mapWorkerError } from "@/lib/workers/errors";
-import {
-  buildWorkerInsertFields,
-  googleFormPayloadToImportInput,
-} from "@/lib/workers/import-fields";
-import { documentUrlsFromImportInput } from "@/lib/workers/documents";
+import { importOrUpdateGoogleFormWorker } from "@/lib/workers/google-form-import";
+import { googleFormPayloadToImportInput } from "@/lib/workers/import-fields";
 import { validateImportWorkerInput } from "@/lib/workers/import-validation";
-import {
-  fetchWorkersWithRelations,
-  importWorkerWithServices,
-} from "@/lib/workers/queries";
+import { fetchWorkersWithRelations } from "@/lib/workers/queries";
 import type { GoogleFormWorkerPayload } from "@/lib/workers/types";
+
+/**
+ * Google Apps Script posts form submissions here with WORKERS_IMPORT_SECRET.
+ * The admin UI uses POST /api/workers/import/admin instead.
+ * This route stays secret-based so that script keeps working.
+ * Trade-off: a valid secret can read worker rows, including stored document
+ * URL strings. Those strings are not admin-session scoped. After migration 031
+ * the worker-documents bucket is private, so an old public object URL does not
+ * open the file. In non-production, a missing secret currently allows the call.
+ */
 
 export async function GET(request: Request) {
   if (!verifyWorkersImportSecret(request)) {
@@ -76,36 +80,35 @@ export async function POST(request: Request) {
       );
     }
 
-    const workerFields = buildWorkerInsertFields(input);
-    const documents = documentUrlsFromImportInput(input);
-
     const supabase = createSupabaseServerClient();
-    const { workerId, error, servicesCount, documentsCount, workerCode } =
-      await importWorkerWithServices(
-      supabase,
-      workerFields,
-      input.services,
-      documents,
-    );
+    const result = await importOrUpdateGoogleFormWorker(supabase, input);
 
-    if (error || !workerId) {
+    if (result.error || !result.workerId) {
       return NextResponse.json(
         {
           success: false,
-          message: mapWorkerError(error ?? "Failed to import worker"),
+          message: mapWorkerError(result.error ?? "Failed to import worker"),
         },
-        { status: error?.includes("Duplicate") ? 409 : 400 },
+        {
+          status: result.error?.includes("Duplicate")
+            ? 409
+            : result.error?.includes("unavailable")
+              ? 503
+              : 400,
+        },
       );
     }
 
     return NextResponse.json({
       success: true,
-      worker_id: workerId,
-      worker_code: workerCode ?? workerFields.worker_code,
+      worker_id: result.workerId,
+      worker_code: result.workerCode,
       worker_name: input.fullName.trim(),
-      services_count: servicesCount,
-      documents_count: documentsCount,
-      message: "Worker imported successfully",
+      services_count: result.servicesCount,
+      documents_count: result.documentsCount,
+      message: result.created
+        ? "Worker imported successfully"
+        : "Worker application updated successfully",
     });
   } catch (err) {
     const message =

@@ -17,6 +17,9 @@ const ERROR_MESSAGES: Record<string, string> = {
   already_verified: "Service completion is already verified.",
   customer_not_found: "Customer contact not found.",
   update_failed: "Unable to generate completion OTP.",
+  otp_not_delivered: "The completion OTP could not be sent on WhatsApp. Ask the worker to request it again.",
+  delivery_unconfirmed:
+    "WhatsApp did not confirm delivery. Do not request another code until this one expires.",
 };
 
 /** Assigned worker requests service-completion OTP for customer verification. */

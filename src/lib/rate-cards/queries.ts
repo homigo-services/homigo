@@ -56,13 +56,28 @@ export async function listRateCards(
   const cards = (data ?? []).map((row) => normalize(row as Record<string, unknown>));
   const serviceIds = [...new Set(cards.map((c) => c.service_id))];
 
-  const { data: services } = await supabase
+  const named = await supabase
     .from("services")
-    .select("id, name")
+    .select("id, service_name")
     .in("id", serviceIds);
+  const services = named.error
+    ? (
+        await supabase
+          .from("services")
+          .select("id, name")
+          .in("id", serviceIds)
+      ).data
+    : named.data;
 
   const nameMap = new Map(
-    (services ?? []).map((s) => [String(s.id), String(s.name)]),
+    (services ?? []).map((s) => [
+      String(s.id),
+      String(
+        (s as { service_name?: string; name?: string }).service_name ||
+          (s as { name?: string }).name ||
+          "Unknown Service",
+      ),
+    ]),
   );
 
   return {

@@ -6,8 +6,12 @@ import type { RateCardCreateInput } from "@/lib/rate-cards/queries";
 import {
   requireAdminApiAccess,
 } from "@/lib/workers/api-auth";
+import { fixtureRateCards, isUiFixtureMode } from "@/lib/dev/ui-fixture";
 
 export async function GET(request: Request) {
+  if (isUiFixtureMode()) {
+    return NextResponse.json({ success: true, rate_cards: fixtureRateCards });
+  }
   const denied = await requireAdminApiAccess(request);
   if (denied) return denied;
 

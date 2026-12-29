@@ -24,13 +24,21 @@ export function isRazorpayMockModeEnabled(): boolean {
 }
 
 /**
- * Palghar pilot is cash only. Production always hides UPI and refuses payment links.
- * Staging and local dev do the same only when HOMIGO_CASH_ONLY_PILOT=true.
- * Amounts stay ₹1,000 cash and ₹990 UPI; UPI is not offered in this mode.
+ * Palghar pilot is cash-only at ₹1,000 in production and in staging/local.
+ * HOMIGO_CASH_ONLY_PILOT=false is the only non-production opt-out (tests).
+ * Production ignores that opt-out. UPI and Razorpay stay off for the pilot.
  */
 export function isCashOnlyPilotEnabled(): boolean {
   if (isProductionRuntime()) return true;
-  return process.env.HOMIGO_CASH_ONLY_PILOT === "true";
+  return process.env.HOMIGO_CASH_ONLY_PILOT !== "false";
+}
+
+/**
+ * Palghar pilot is WhatsApp-only. MSG91 stays in the codebase but does not send
+ * unless HOMIGO_SMS_FALLBACK=true. Production validation rejects that flag.
+ */
+export function isSmsFallbackEnabled(): boolean {
+  return process.env.HOMIGO_SMS_FALLBACK === "true";
 }
 
 /** Marker stored on notification_records.error_message for mock sends — not live delivery. */

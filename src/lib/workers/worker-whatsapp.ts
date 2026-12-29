@@ -1,6 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { normalizeWhatsAppMobile } from "@/lib/whatsapp/parser";
-import { sendWhatsAppText } from "@/lib/whatsapp/client";
+import { deliverDurableWhatsApp, sendWhatsAppText } from "@/lib/whatsapp/client";
 import {
   acceptWorkerOffer,
   finalizeWorkerOfferAcceptance,
@@ -80,7 +80,12 @@ async function handleWorkerCompletionOtpWhatsApp(
   });
 
   if (result.ok) {
-    const send = await sendWhatsAppText(worker.mobile, workerCompletionOtpSuccessMessage(worker.lang));
+    const send = await deliverDurableWhatsApp({
+      supabase,
+      key: `worker-completion:${pending.bookingId}:verified`,
+      kind: "worker_completion_ack",
+      send: () => sendWhatsAppText(worker.mobile, workerCompletionOtpSuccessMessage(worker.lang), { outbox: false }),
+    });
     return { handled: true, replied: send.ok };
   }
 
@@ -88,7 +93,12 @@ async function handleWorkerCompletionOtpWhatsApp(
   if (result.error === "expired") msg = workerCompletionOtpExpiredMessage(worker.lang);
   if (result.error === "too_many_attempts") msg = workerCompletionOtpTooManyAttemptsMessage(worker.lang);
 
-  const send = await sendWhatsAppText(worker.mobile, msg);
+  const send = await deliverDurableWhatsApp({
+    supabase,
+    key: `worker-completion:${pending.bookingId}:${result.error ?? "failed"}`,
+    kind: "worker_completion_ack",
+    send: () => sendWhatsAppText(worker.mobile, msg, { outbox: false }),
+  });
   return { handled: true, replied: send.ok, error: result.error };
 }
 
@@ -134,12 +144,22 @@ export async function handleWorkerWhatsAppMessage(
         result.error === "offer_expired"
           ? workerOfferExpiredMessage(lang)
           : workerOfferUnavailableMessage(lang);
-      const send = await sendWhatsAppText(mobile, msg);
+      const send = await deliverDurableWhatsApp({
+        supabase,
+        key: `worker-offer:${active.id}:${result.error ?? "unavailable"}`,
+        kind: "worker_offer_ack",
+        send: () => sendWhatsAppText(mobile, msg, { outbox: false }),
+      });
       return { handled: true, replied: send.ok, error: result.error };
     }
 
     await finalizeWorkerOfferAcceptance(supabase, result);
-    const send = await sendWhatsAppText(mobile, workerOfferAcceptedMessage(lang));
+    const send = await deliverDurableWhatsApp({
+      supabase,
+      key: `worker-offer:${active.id}:accepted`,
+      kind: "worker_offer_ack",
+      send: () => sendWhatsAppText(mobile, workerOfferAcceptedMessage(lang), { outbox: false }),
+    });
     return { handled: true, replied: send.ok };
   }
 
@@ -154,10 +174,20 @@ export async function handleWorkerWhatsAppMessage(
       rejectResult.error === "offer_expired"
         ? workerOfferExpiredMessage(lang)
         : workerOfferUnavailableMessage(lang);
-    const send = await sendWhatsAppText(mobile, msg);
+    const send = await deliverDurableWhatsApp({
+      supabase,
+      key: `worker-offer:${active.id}:${rejectResult.error ?? "unavailable"}`,
+      kind: "worker_offer_ack",
+      send: () => sendWhatsAppText(mobile, msg, { outbox: false }),
+    });
     return { handled: true, replied: send.ok, error: rejectResult.error };
   }
 
-  const send = await sendWhatsAppText(mobile, workerOfferRejectedMessage(lang));
+  const send = await deliverDurableWhatsApp({
+    supabase,
+    key: `worker-offer:${active.id}:rejected`,
+    kind: "worker_offer_ack",
+    send: () => sendWhatsAppText(mobile, workerOfferRejectedMessage(lang), { outbox: false }),
+  });
   return { handled: true, replied: send.ok };
 }

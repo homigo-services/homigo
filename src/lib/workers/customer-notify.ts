@@ -1,6 +1,8 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { sendWhatsAppText } from "@/lib/whatsapp/client";
+import { isWhatsappMockSendEnabled } from "@/lib/env/runtime";
+import { deliverDurableWhatsApp, sendWhatsAppText } from "@/lib/whatsapp/client";
 import { getConversationByMobile, updateConversation } from "@/lib/whatsapp/conversation";
+import { customerCareWindowAllowsFreeForm } from "@/lib/whatsapp/conversation-inactivity";
 import type { CustomerPreferredLanguage } from "@/lib/customers/types";
 import { WORKER_NOT_FOUND_CUSTOMER } from "./worker-messages";
 
@@ -31,7 +33,18 @@ export async function sendWorkerNotFoundForServiceRequest(
   }
 
   const message = WORKER_NOT_FOUND_CUSTOMER[lang] ?? WORKER_NOT_FOUND_CUSTOMER.mr;
-  const result = await sendWhatsAppText(mobile, message);
+  if (
+    !isWhatsappMockSendEnabled() &&
+    !(await customerCareWindowAllowsFreeForm(supabase, mobile))
+  ) {
+    return { ok: false, notified: false, alreadyNotified: false, error: "outside_whatsapp_care_window" };
+  }
+  const result = await deliverDurableWhatsApp({
+    supabase,
+    key: `worker-not-found:${serviceRequestId}`,
+    kind: "worker_not_found",
+    send: () => sendWhatsAppText(mobile, message, { outbox: false }),
+  });
   if (!result.ok && !result.mocked) {
     return { ok: false, notified: false, alreadyNotified: false, error: result.error ?? "send_failed" };
   }
@@ -64,7 +77,18 @@ export async function sendWorkerNotFoundMessages(supabase: SupabaseClient): Prom
     if (ctx?.worker_not_found_notified) continue;
 
     const message = WORKER_NOT_FOUND_CUSTOMER[lang] ?? WORKER_NOT_FOUND_CUSTOMER.mr;
-    const result = await sendWhatsAppText(mobile, message);
+    if (
+      !isWhatsappMockSendEnabled() &&
+      !(await customerCareWindowAllowsFreeForm(supabase, mobile))
+    ) {
+      continue;
+    }
+    const result = await deliverDurableWhatsApp({
+      supabase,
+      key: `worker-not-found:${String(sr.id)}`,
+      kind: "worker_not_found",
+      send: () => sendWhatsAppText(mobile, message, { outbox: false }),
+    });
     if (!result.ok) continue;
 
     if (conv.data) {

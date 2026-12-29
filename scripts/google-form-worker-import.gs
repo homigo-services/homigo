@@ -13,29 +13,135 @@
  *   2. Set Script Properties above
  *   3. Run setupHomigoTrigger once
  *   4. Run testHomigoImport to verify
+ *
+ * Live update rule: replace Code.gs only. Do not edit Script Properties,
+ * do not run setupHomigoTrigger, and do not run testHomigoImport unless
+ * a later approved live check asks for those actions.
  */
 
 /** Exact Google Form question titles → API payload keys */
 var FORM_FIELD_KEYS = {
+  // Legacy label on the 2026-12-24 worker response submitted before the live
+  // form question was corrected from "y b" to "Full Name".
+  "y b": "Full Name",
   "Full Name": "Full Name",
+  "Full name": "Full Name",
+  full_name: "Full Name",
+  Name: "Full Name",
   Gender: "Gender",
   "Mobile Number": "Mobile Number",
-  "Service Type": "Service Type",
+  "Mobile number": "Mobile Number",
+  mobile_number: "Mobile Number",
+  Mobile: "Mobile Number",
   Qualification: "Qualification",
-  "Experience Years": "Experience Years",
   Area: "Area",
   Pincode: "Pincode",
   "Preferred Timing": "Preferred Timing",
+  "Preferred timing": "Preferred Timing",
+  preferred_timing: "Preferred Timing",
   "Full Address": "Full Address",
+  "Full address": "Full Address",
+  "Address line": "Full Address",
+  address_line: "Full Address",
+  Address: "Full Address",
   "Preferred Language": "Preferred language",
   "Alternate Mobile": "Alternate mobile",
   "Alternate mobile": "Alternate mobile",
+  alternatr_mobile: "Alternate mobile",
+  "Service Type": "Service Type",
+  "Service type": "Service Type",
+  Services: "Service Type",
+  "Experience Years": "Experience Years",
+  "Experience years": "Experience Years",
+  experience_years: "Experience Years",
+  Experience: "Experience Years",
   "Aadhaar Upload": "Aadhaar Upload",
+  "Aadhaar upload": "Aadhaar Upload",
+  "Aadhaar Upload URL": "Aadhaar Upload",
+  "Aadhaar URL": "Aadhaar Upload",
+  "Aadhar URL": "Aadhaar Upload",
   "Address Proof Upload": "Address Proof Upload",
+  "Address proof upload": "Address Proof Upload",
+  "Address Proof Upload URL": "Address Proof Upload",
+  "Address Proof URL": "Address Proof Upload",
   "Photo Upload": "Photo Upload",
+  "Photo upload": "Photo Upload",
+  "Photo Upload URL": "Photo Upload",
+  "Photo URL": "Photo Upload",
+  Photo: "Photo Upload",
   "Police Verification Upload": "Police Verification Upload",
+  "Police verification upload": "Police Verification Upload",
+  "Police Verification Upload URL": "Police Verification Upload",
+  "Police Verification URL": "Police Verification Upload",
   "Certificate Document Upload": "Certificate Document Upload",
+  "Certificate document upload": "Certificate Document Upload",
+  "Certificate Document Upload URL": "Certificate Document Upload",
+  "Certificate Upload URL": "Certificate Document Upload",
+  "Certificate URL": "Certificate Document Upload",
 };
+
+var SKIP_FORM_TITLES = {
+  timestamp: true,
+};
+
+function mapFormFieldKey_(rawTitle) {
+  var title = String(rawTitle || "").trim();
+  if (!title) {
+    return title;
+  }
+  if (SKIP_FORM_TITLES[title.toLowerCase()]) {
+    return "";
+  }
+  if (FORM_FIELD_KEYS[title]) {
+    return FORM_FIELD_KEYS[title];
+  }
+  var lower = title.toLowerCase();
+  for (var key in FORM_FIELD_KEYS) {
+    if (
+      Object.prototype.hasOwnProperty.call(FORM_FIELD_KEYS, key) &&
+      String(key).toLowerCase() === lower
+    ) {
+      return FORM_FIELD_KEYS[key];
+    }
+  }
+  return title;
+}
+
+function mapServiceTypeValue_(value) {
+  var text = String(value || "").trim();
+  if (!text) {
+    return text;
+  }
+  return text
+    .split(/[,;|]/)
+    .map(function (part) {
+      var compact = part.trim().toLowerCase().replace(/\s+/g, " ");
+      if (
+        compact === "ac installation/ repair" ||
+        compact === "ac installation/repair" ||
+        compact === "ac installation / repair"
+      ) {
+        return "AC Technician";
+      }
+      return part.trim();
+    })
+    .filter(function (part) {
+      return part !== "";
+    })
+    .join(", ");
+}
+
+function assignMappedValue_(payload, mappedKey, value) {
+  if (!mappedKey) {
+    return;
+  }
+  if (mappedKey === "Service Type") {
+    value = mapServiceTypeValue_(value);
+  }
+  if (value !== null && value !== undefined && String(value).trim() !== "") {
+    payload[mappedKey] = String(value).trim();
+  }
+}
 
 function getHomigoConfig_() {
   var props = PropertiesService.getScriptProperties();
@@ -57,7 +163,7 @@ function getHomigoConfig_() {
   return { apiUrl: apiUrl, importSecret: importSecret };
 }
 
-/** Run once after setting Script Properties. */
+/** Run once after setting Script Properties. Do not run during a mapping-only update. */
 function setupHomigoTrigger() {
   var triggers = ScriptApp.getProjectTriggers();
   for (var i = 0; i < triggers.length; i++) {
@@ -76,13 +182,37 @@ function setupHomigoTrigger() {
 
 function onFormSubmit(e) {
   try {
-    var payload = buildPayloadFromResponse_(e.response);
+    var payload = buildPayloadFromEvent_(e);
     Logger.log("Homigo payload: " + JSON.stringify(payload));
     postToHomigo_(payload);
   } catch (err) {
     console.error("Homigo import failed:", err);
     throw err;
   }
+}
+
+/** Accept both Form-bound and spreadsheet-bound installable trigger events. */
+function buildPayloadFromEvent_(e) {
+  if (e && e.response && typeof e.response.getItemResponses === "function") {
+    return buildPayloadFromResponse_(e.response);
+  }
+
+  // A spreadsheet "On form submit" trigger supplies namedValues, where each
+  // answer is an array. File upload answers are already Drive URLs here.
+  if (e && e.namedValues && typeof e.namedValues === "object") {
+    var payload = {};
+    Object.keys(e.namedValues).forEach(function (rawTitle) {
+      var mappedKey = mapFormFieldKey_(rawTitle);
+      var value = e.namedValues[rawTitle];
+      if (Array.isArray(value)) {
+        value = value.join(", ");
+      }
+      assignMappedValue_(payload, mappedKey, value);
+    });
+    return payload;
+  }
+
+  throw new Error("Unsupported form submit event: expected response or namedValues.");
 }
 
 function buildPayloadFromResponse_(response) {
@@ -92,13 +222,12 @@ function buildPayloadFromResponse_(response) {
   for (var i = 0; i < itemResponses.length; i++) {
     var itemResponse = itemResponses[i];
     var item = itemResponse.getItem();
-    var title = item.getTitle();
-    var mappedKey = FORM_FIELD_KEYS[title] || title;
+    var mappedKey = mapFormFieldKey_(item.getTitle());
 
     if (item.getType() === FormApp.ItemType.FILE_UPLOAD) {
       var fileUrl = fileUploadToDriveUrl_(itemResponse);
       if (fileUrl) {
-        payload[mappedKey] = fileUrl;
+        assignMappedValue_(payload, mappedKey, fileUrl);
       }
       continue;
     }
@@ -110,15 +239,12 @@ function buildPayloadFromResponse_(response) {
 
     if (Array.isArray(value)) {
       if (value.length > 0) {
-        payload[mappedKey] = value.join(", ");
+        assignMappedValue_(payload, mappedKey, value.join(", "));
       }
       continue;
     }
 
-    var text = String(value).trim();
-    if (text !== "") {
-      payload[mappedKey] = text;
-    }
+    assignMappedValue_(payload, mappedKey, value);
   }
 
   return payload;
@@ -181,7 +307,7 @@ function postToHomigo_(payload) {
   return JSON.parse(body);
 }
 
-/** Manual test — run from Apps Script editor */
+/** Manual test — run from Apps Script editor. Do not run during a mapping-only update. */
 function testHomigoImport() {
   var mobile = "9" + String(Date.now()).slice(-9);
   var result = postToHomigo_({

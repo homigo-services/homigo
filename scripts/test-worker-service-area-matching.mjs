@@ -92,12 +92,10 @@ const pinPriority = rankWorkersInServiceArea(
   palgharCustomer,
 );
 log(
-  "4. Exact PIN 401404 ranks above same-area Palghar worker",
-  pinPriority[0]?.id === palgharPin.id &&
-    pinPriority[0]?.rank === "pincode" &&
-    pinPriority.some((w) => w.id === palgharAreaOnly.id && w.rank === "area") &&
-    pinPriority.findIndex((w) => w.id === palgharPin.id) <
-      pinPriority.findIndex((w) => w.id === palgharAreaOnly.id),
+  "4. Same area with a different PIN is not assigned",
+  pinPriority.length === 1 &&
+    pinPriority[0]?.id === palgharPin.id &&
+    !pinPriority.some((w) => w.id === palgharAreaOnly.id),
   pinPriority.map((w) => `${w.id}:${w.rank}`).join(","),
 );
 
@@ -128,6 +126,18 @@ log(
 log(
   "other never means any worker in the database",
   !palgharMatch.some((w) => w.rank === "other" && w.area?.toLowerCase() !== "palghar"),
+);
+
+const gholviraCustomer = { area: "Gholvira", pincode: "401404" };
+const gholviraMatch = rankWorkersInServiceArea(allCities, gholviraCustomer);
+log(
+  "6. Palghar city worker covers approved Gholvira on the same PIN",
+  gholviraMatch.length === 1 &&
+    gholviraMatch[0]?.id === palgharPin.id &&
+    workerMatchesCustomerServiceArea(palgharPin, gholviraCustomer) &&
+    !workerMatchesCustomerServiceArea(palgharAreaOnly, gholviraCustomer) &&
+    !workerMatchesCustomerServiceArea(panvel, gholviraCustomer),
+  gholviraMatch.map((w) => `${w.id}:${w.rank}`).join(","),
 );
 
 console.log(`\n${pass}/${tests.length} worker service-area matching tests passed`);

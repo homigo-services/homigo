@@ -317,7 +317,8 @@ function run() {
   }
   log(
     "3. SERVICE_AREA_UNAVAILABLE English copy exact",
-    SERVICE_AREA_UNAVAILABLE.en === "Sorry, our services are not yet available in your area.",
+    SERVICE_AREA_UNAVAILABLE.en ===
+      "Sorry, we have not started our services in your area yet. We will be available soon. Thank you.",
   );
 
   const incompleteAddr = validateBookingLocation({ area: "Palghar", pincode: "401404", addressLine: "Palghar" });
@@ -601,6 +602,13 @@ function run() {
     ) === true,
   );
   log(
+    "12. matching PIN alone does not assign a worker",
+    workerMatchesCustomerServiceArea(
+      { area: "Different Locality", pincode: "401404" },
+      palgharCustomer,
+    ) === false,
+  );
+  log(
     "12. incomplete location blocks matching helper",
     wouldMatchWorkers("Palghar", "401404", "Palghar") === false,
   );
@@ -641,7 +649,16 @@ function run() {
   );
   log(
     "14. default en without language_confirmed_at is unconfirmed",
-    hasConfirmedLanguage({ preferred_language: "en" }, { preferred_language: "en" }, {}) === false,
+    hasConfirmedLanguage(
+      {
+        preferred_language: "en",
+        source: "whatsapp",
+        area: "pending",
+        pincode: "pending",
+        address_line: "pending",
+      },
+      { preferred_language: "en", context: {} },
+    ) === false,
   );
 
   // 15. Integrity of current vs matching location

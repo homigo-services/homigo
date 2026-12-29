@@ -3,10 +3,14 @@ import { createSupabaseServiceClient } from "@/lib/supabase-server";
 import { getActiveRateCard } from "@/lib/bookings/rate-card";
 import { processExpiredWorkerOffers } from "@/lib/workers/batch-matching";
 import { isOfferPastExpiry, resolveServiceId } from "@/lib/workers/matching";
+import { fixtureWorkerOffers, isUiFixtureMode } from "@/lib/dev/ui-fixture";
 import { requireWorkerApiSession } from "@/lib/workers/auth";
 import { formatIsoAsDdMmYyyy } from "@/lib/whatsapp/slots";
 
 export async function GET(request: Request) {
+  if (isUiFixtureMode()) {
+    return NextResponse.json({ ok: true, offers: fixtureWorkerOffers });
+  }
   try {
     const supabase = createSupabaseServiceClient();
     const auth = await requireWorkerApiSession(supabase, request);

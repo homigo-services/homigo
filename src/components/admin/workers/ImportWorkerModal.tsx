@@ -1,8 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { supabase } from "@/lib/supabase";
-import { importWorkerClient } from "@/lib/workers/client-api";
+import { fetchAdminServiceCatalog, importWorkerClient } from "@/lib/workers/client-api";
 import {
   WORKER_FORM_GENDER_OPTIONS,
   WORKER_FORM_PREFERRED_TIMING_OPTIONS,
@@ -14,7 +13,6 @@ import {
   type ImportWorkerFieldKey,
 } from "@/lib/workers/import-validation";
 import type { ImportWorkerInput } from "@/lib/workers/types";
-import { fetchServiceCatalog } from "@/lib/workers/service-resolver";
 import { DocumentUploadField } from "./DocumentUploadField";
 
 interface ImportWorkerModalProps {
@@ -126,7 +124,7 @@ export function ImportWorkerModal({
     if (!open) return;
 
     setLoadingCatalog(true);
-    fetchServiceCatalog(supabase).then(({ data, error: catalogError }) => {
+    fetchAdminServiceCatalog().then(({ data, error: catalogError }) => {
       if (catalogError) {
         setError("Could not load services. Please try again.");
         setCatalog([]);

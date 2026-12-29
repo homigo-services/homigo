@@ -1,0 +1,20 @@
+---
+description: Homigo product rules and where the master docs live
+alwaysApply: true
+---
+
+# Homigo product
+
+Read `docs/HOMIGO_MASTER_CONTEXT.md` before changing booking, WhatsApp, OTP, or payments.
+
+Homigo is a WhatsApp-first Palghar home-services pilot. Customers book in chat. Workers use `/worker`. Admins use `/admin`.
+
+Business rules already in code:
+
+- Service PIN allowlist is `data/palghar-service-pincodes.json`. It currently contains only `401404`. Do not expand it from memory.
+- Cash is ₹1,000 after completion OTP verification and the assigned worker confirms it (`HOMIGO_CASH_PAYMENT_AMOUNT`).
+- No customer booking OTP. Completion OTP is WhatsApp-only. Worker login OTP is WhatsApp-first.
+- SMS fallback, MSG91, Twilio, Razorpay, and UPI stay off for the pilot.
+- Chat understanding is deterministic. Do not set `WHATSAPP_AI_UNDERSTANDING` or call a paid model unless the user explicitly approves that provider.
+
+Conversation state lives on `whatsapp_conversations`. Booking status lives on `booking`. Do not treat them as one enum.

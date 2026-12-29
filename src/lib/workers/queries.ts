@@ -6,6 +6,11 @@ import {
   insertWorkerDocuments,
 } from "./documents";
 import {
+  indianMobileLookupValues,
+  isDuplicateMobileWrite,
+  normalizeIndianMobile,
+} from "./mobile-normalize";
+import {
   buildWorkerServiceInsertPayload,
   hydrateWorkerServiceNames,
   resolveServiceIdsByName,
@@ -284,8 +289,9 @@ export async function importWorkerWithServices(
   workerCode: string | null;
 }> {
   const fullName = String(workerFields["Full name"] ?? "").trim();
-  const mobile = String(workerFields.mobile_number ?? "").trim();
+  const mobile = normalizeIndianMobile(String(workerFields.mobile_number ?? ""));
   const workerCode = String(workerFields.worker_code ?? "").trim() || null;
+  workerFields.mobile_number = mobile;
 
   if (!fullName || !mobile) {
     return {
@@ -307,14 +313,28 @@ export async function importWorkerWithServices(
     };
   }
 
-  const { data: existing } = await supabase
+  const { data: existingRows, error: lookupError } = await supabase
     .from("workers")
-    .select("id")
-    .eq("mobile_number", mobile)
-    .is("deleted_at", null)
-    .maybeSingle();
+    .select("id, mobile_number")
+    .in("mobile_number", indianMobileLookupValues(mobile))
+    .is("deleted_at", null);
 
-  if (existing?.id) {
+  if (lookupError) {
+    return {
+      workerId: null,
+      error: mapWorkerError(lookupError.message),
+      servicesCount: 0,
+      documentsCount: 0,
+      workerCode: null,
+    };
+  }
+
+  const existingMatches = (existingRows ?? []).filter(
+    (row) =>
+      normalizeIndianMobile(String(row.mobile_number ?? "")) === mobile,
+  );
+
+  if (existingMatches.length > 0) {
     return {
       workerId: null,
       error: "Duplicate mobile number.",
@@ -347,9 +367,12 @@ export async function importWorkerWithServices(
     .single();
 
   if (insertError || !inserted) {
+    const insertMessage = insertError?.message ?? "Failed to create worker";
     return {
       workerId: null,
-      error: mapWorkerError(insertError?.message ?? "Failed to create worker"),
+      error: isDuplicateMobileWrite(insertMessage)
+        ? "Duplicate mobile number."
+        : mapWorkerError(insertMessage),
       servicesCount: 0,
       documentsCount: 0,
       workerCode: null,

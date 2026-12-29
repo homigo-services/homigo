@@ -94,7 +94,11 @@ function runUnitTests() {
   log("language yes is invalid", parseLanguageSelection("yes") == null);
 
   log("date 01 is invalid menu", parseBookingDateSelection("01") === null);
-  log("date 1. is today", parseBookingDateSelection("1.") === todayIso());
+  log(
+    "date 1. is the first open date",
+    parseBookingDateSelection("1.") === todayIso() ||
+      parseBookingDateSelection("1.") === tomorrowIso(),
+  );
   log("date 32/09/2026 rejected", parseBookingDateSelection("32/09/2026") === null);
   log("date 31/02/2026 rejected or out of window", !parseBookingDateSelection("31/02/2026") || parseBookingDateSelection("31/02/2026") < todayIso());
   log("slot 01 rejected", parseSlotSelection("01") === null);

@@ -10,8 +10,13 @@ export interface ConversationContext {
   service_menu?: Array<{ index: number; id: string; name: string }>;
   service_id?: string;
   service_name?: string;
+  /** Typed Other service that did not match an existing catalog row. */
+  custom_service_name?: string;
   collecting_field?: "area" | "pincode" | "address_line";
   original_message?: string;
+  /** Free-text problem, stored on the conversation. No extra database column. */
+  problem_description?: string;
+  problem_collected?: boolean;
   service_date?: string;
   preferred_time_slot?: string;
   service_request_id?: string;
@@ -47,6 +52,18 @@ export interface ConversationContext {
   booking_address_line?: string;
   booking_flat_number?: string;
   booking_building_name?: string;
+  booking_landmark?: string;
+  booking_subarea?: string;
+  booking_main_area_id?: string;
+  booking_area_verification_status?: "pending" | "approved" | "rejected";
+  booking_area_verification_request_id?: string;
+  booking_latitude?: number;
+  booking_longitude?: number;
+  booking_location_name?: string;
+  booking_location_address?: string;
+  address_clarify_mode?: string;
+  address_clarify_token?: string;
+  address_clarify_repeats?: number;
   booking_location_active?: boolean;
   booking_service_area_status?: string;
   /** Customer asked to change/enter address; do not replay stale out-of-service. */
@@ -62,5 +79,46 @@ export interface ConversationContext {
   customer_expires_at?: string;
   /** Idempotency marker — inbound message that refreshed the sliding expiry. */
   activity_refresh_message_id?: string;
+  /** Short-lived extra booking started while another booking is still active. */
+  new_draft_active?: boolean;
+  /** Active booking/request IDs kept while a new draft is collected. */
+  preserved_active_work_ids?: string[];
+  /** Snapshot of an unfinished draft paused by Hi during an active booking. */
+  paused_draft?: Record<string, unknown>;
   [key: string]: unknown;
+}
+
+const ACTIVE_BOOKING_NAV_KEYS = [
+  "nav_screen",
+  "active_support_item_id",
+  "active_support_item_kind",
+  "active_support_ids",
+  "active_support_page",
+  "active_support_has_more",
+  "active_support_has_prev",
+] as const;
+
+/** Drop leftover active-booking menu fields so payment replies are not treated as menu choices. */
+export function clearActiveBookingNavContext(
+  ctx: ConversationContext,
+): ConversationContext {
+  const next: ConversationContext = { ...ctx };
+  for (const key of ACTIVE_BOOKING_NAV_KEYS) {
+    delete next[key];
+  }
+  return next;
+}
+
+/** Context written when completion OTP verification opens customer payment selection. */
+export function buildPaymentSelectionContext(
+  currentContext: ConversationContext,
+  bookingId: string,
+  otpVerifiedAt: string,
+): ConversationContext {
+  return {
+    ...clearActiveBookingNavContext(currentContext),
+    phase: "payment_selection",
+    booking_id: bookingId,
+    otp_verified_at: otpVerifiedAt,
+  };
 }

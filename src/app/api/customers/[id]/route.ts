@@ -12,12 +12,23 @@ import { listServiceRequests } from "@/lib/service-requests/queries";
 import {
   requireAdminApiAccess,
 } from "@/lib/workers/api-auth";
+import { fixtureBookingList, fixtureCustomer, fixtureServiceRequests, isUiFixtureMode } from "@/lib/dev/ui-fixture";
 
 interface RouteContext {
   params: Promise<{ id: string }>;
 }
 
 export async function GET(request: Request, context: RouteContext) {
+  if (isUiFixtureMode()) {
+    return NextResponse.json({
+      success: true,
+      customer: fixtureCustomer,
+      booking_count: 1,
+      last_service: "AC Technician",
+      bookings: fixtureBookingList,
+      service_requests: fixtureServiceRequests,
+    });
+  }
   const denied = await requireAdminApiAccess(request);
   if (denied) return denied;
 
@@ -38,12 +49,10 @@ export async function GET(request: Request, context: RouteContext) {
         getCustomerBookingCount(supabase, id),
         getCustomerLastService(supabase, id),
         listBookingsByCustomerId(supabase, id),
-        listServiceRequests(supabase, {}),
+        listServiceRequests(supabase, { customerId: id, limit: 50 }),
       ]);
 
-    const customerRequests = serviceRequests.data.filter(
-      (sr) => sr.customer_id === id,
-    );
+    const customerRequests = serviceRequests.data;
 
     return NextResponse.json({
       success: true,

@@ -2,6 +2,12 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { getCustomerByMobile } from "@/lib/customers/queries";
 import type { Customer } from "@/lib/customers/types";
 import { normalizeWhatsAppMobile } from "./parser";
+import {
+  currentWebhookLease,
+  parseRpcObject,
+  WebhookOwnershipLost,
+  WebhookRpcError,
+} from "./webhook-lease";
 
 const TABLE = "customers";
 
@@ -24,6 +30,28 @@ export async function upsertCustomerFromWhatsApp(
   }
 
   const now = new Date().toISOString();
+  const lease = currentWebhookLease();
+  if (lease) {
+    if (lease.lost) throw new WebhookOwnershipLost();
+    const fenced = await supabase.rpc("upsert_customer_from_whatsapp_as_owner", {
+      p_message_id: lease.messageId,
+      p_token: lease.token,
+      p_mobile: mobile,
+    });
+    if (fenced.error) {
+      throw new WebhookRpcError(fenced.error);
+    }
+    const body = parseRpcObject(fenced.data);
+    if (body?.error === "ownership_lost") throw new WebhookOwnershipLost();
+    if (body?.ok !== true || !body.row || typeof body.row !== "object") {
+      return { customer: null, created: false, error: String(body?.error ?? "customer upsert failed") };
+    }
+    return {
+      customer: body.row as unknown as Customer,
+      created: body.created === true,
+      error: null,
+    };
+  }
 
   if (existing.data) {
     const { data, error } = await supabase

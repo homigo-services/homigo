@@ -11,12 +11,20 @@ import type { ServiceRequestStatus } from "@/lib/service-requests/types";
 import {
   requireAdminApiAccess,
 } from "@/lib/workers/api-auth";
+import { fixtureServiceRequests, isUiFixtureMode } from "@/lib/dev/ui-fixture";
 
 interface RouteContext {
   params: Promise<{ id: string }>;
 }
 
 export async function GET(request: Request, context: RouteContext) {
+  if (isUiFixtureMode()) {
+    return NextResponse.json({
+      success: true,
+      service_request: fixtureServiceRequests[0],
+      matching: null,
+    });
+  }
   const denied = await requireAdminApiAccess(request);
   if (denied) return denied;
 

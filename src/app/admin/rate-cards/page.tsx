@@ -3,8 +3,8 @@
 import { useCallback, useEffect, useState } from "react";
 import { calculateBookingAmounts } from "@/lib/rate-cards/calculator";
 import type { ServiceRateCardWithService } from "@/lib/rate-cards/types";
-import { fetchServiceCatalog } from "@/lib/workers/service-resolver";
-import { supabase } from "@/lib/supabase";
+import { isUiFixtureClient } from "@/lib/dev/ui-fixture";
+import { fetchAdminServiceCatalog } from "@/lib/workers/client-api";
 
 interface ServiceOption {
   id: string;
@@ -55,8 +55,12 @@ export default function RateCardsPage() {
 
   useEffect(() => {
     fetchRateCards();
-    fetchServiceCatalog(supabase).then(({ data }) => {
-      setServices(data.map((s) => ({ id: s.id, name: s.name })));
+    if (isUiFixtureClient()) {
+      setServices([{ id: "fixture-service-ac", name: "AC Technician" }]);
+      return;
+    }
+    fetchAdminServiceCatalog().then(({ data }) => {
+      setServices(data.map((service) => ({ id: service.id, name: service.name })));
     });
   }, [fetchRateCards]);
 

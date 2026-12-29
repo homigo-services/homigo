@@ -8,19 +8,27 @@ import { mapWorkerError } from "@/lib/workers/errors";
 import { dedupeServices } from "@/lib/workers/helpers";
 import { buildWorkerInsertFields } from "@/lib/workers/import-fields";
 import { validateImportWorkerInput } from "@/lib/workers/import-validation";
+import { normalizeIndianMobile } from "@/lib/workers/mobile-normalize";
 import {
   fetchWorkerByIdWithRelations,
   importWorkerWithServices,
 } from "@/lib/workers/queries";
-import { getVerificationSummary } from "@/lib/workers/verification-rules";
 import type { ImportWorkerInput } from "@/lib/workers/types";
+import { getVerificationSummary } from "@/lib/workers/verification-rules";
 
 export async function POST(request: Request) {
   const denied = await requireAdminApiAccess(request);
   if (denied) return denied;
 
   try {
-    const input = (await request.json()) as ImportWorkerInput;
+    const rawInput = (await request.json()) as ImportWorkerInput;
+    const input: ImportWorkerInput = {
+      ...rawInput,
+      mobile: normalizeIndianMobile(rawInput.mobile),
+      alternateMobile: rawInput.alternateMobile
+        ? normalizeIndianMobile(rawInput.alternateMobile) || undefined
+        : undefined,
+    };
 
     const validation = validateImportWorkerInput(input);
     if (!validation.ok) {

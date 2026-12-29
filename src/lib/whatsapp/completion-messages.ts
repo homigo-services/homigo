@@ -82,9 +82,12 @@ export function bookingConfirmedAwaitOtpMessage(lang: CustomerPreferredLanguage)
   return templates[lang];
 }
 
-export function paymentModeMenu(lang: CustomerPreferredLanguage): string {
-  const cash = HOMIGO_CASH_PAYMENT_AMOUNT;
-  const upi = HOMIGO_UPI_PAYMENT_AMOUNT;
+export function paymentModeMenu(
+  lang: CustomerPreferredLanguage,
+  amount = HOMIGO_CASH_PAYMENT_AMOUNT,
+): string {
+  const cash = amount;
+  const upi = amount;
   const discount = HOMIGO_UPI_DISCOUNT;
 
   if (isCashOnlyPilotEnabled()) {
@@ -111,24 +114,44 @@ Reply with 1.`,
   const templates = {
     en: `Please select payment method:
 
-1. Cash — ₹${cash}
-2. UPI — ₹${upi} (₹${discount} discount)
+1. Online — ₹${upi}
+2. Cash — ₹${cash}
 
 Reply with 1 or 2.`,
     mr: `भुगतानाची पद्धत निवडा:
 
-1. Cash — ₹${cash}
-2. UPI — ₹${upi} (₹${discount} सवलत)
+1. Online — ₹${upi}
+2. Cash — ₹${cash}
 
 1 किंवा 2 पाठवा.`,
     hi: `भुगतान का तरीका चुनें:
 
-1. Cash — ₹${cash}
-2. UPI — ₹${upi} (₹${discount} छूट)
+1. Online — ₹${upi}
+2. Cash — ₹${cash}
 
 1 या 2 भेजें।`,
   };
   return templates[lang];
+}
+
+export function paymentModePromptBody(lang: CustomerPreferredLanguage): string {
+  return {
+    en: "Please select payment method:",
+    mr: "भुगतानाची पद्धत निवडा:",
+    hi: "भुगतान का तरीका चुनें:",
+  }[lang];
+}
+
+export function paymentModeButtons(
+  amount = HOMIGO_CASH_PAYMENT_AMOUNT,
+): Array<{ id: string; title: string }> {
+  if (!isCashOnlyPilotEnabled()) {
+    return [
+      { id: "payment:upi", title: `Online — ₹${amount}` },
+      { id: "payment:cash", title: `Cash — ₹${amount}` },
+    ];
+  }
+  return [{ id: "payment:cash", title: `Cash — ₹${amount}` }];
 }
 
 export function invalidPaymentModeReply(lang: CustomerPreferredLanguage): string {
@@ -139,9 +162,9 @@ export function invalidPaymentModeReply(lang: CustomerPreferredLanguage): string
         hi: "गलत चयन। Cash के लिए 1 भेजें।",
       }
     : {
-        en: "Invalid choice. Reply with 1 for Cash or 2 for UPI.",
-        mr: "चुकीची निवड. Cash साठी 1 किंवा UPI साठी 2 पाठवा.",
-        hi: "गलत चयन। Cash के लिए 1 या UPI के लिए 2 भेजें।",
+        en: "Invalid choice. Reply with 1 for Online or 2 for Cash.",
+        mr: "चुकीची निवड. Online साठी 1 किंवा Cash साठी 2 पाठवा.",
+        hi: "गलत चयन। Online के लिए 1 या Cash के लिए 2 भेजें।",
       };
   return `${templates[lang]}\n\n${paymentModeMenu(lang)}`;
 }

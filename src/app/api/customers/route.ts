@@ -9,8 +9,12 @@ import type { CustomerCreateInput } from "@/lib/customers/queries";
 import {
   requireAdminApiAccess,
 } from "@/lib/workers/api-auth";
+import { fixtureCustomer, isUiFixtureMode } from "@/lib/dev/ui-fixture";
 
 export async function GET(request: Request) {
+  if (isUiFixtureMode()) {
+    return NextResponse.json({ success: true, customers: [fixtureCustomer] });
+  }
   const denied = await requireAdminApiAccess(request);
   if (denied) return denied;
 

@@ -1,3 +1,4 @@
+import { normalizeIndianMobile } from "./mobile-normalize";
 import type { ImportWorkerInput } from "./types";
 
 export type ImportWorkerFieldKey =
@@ -61,8 +62,8 @@ export function getImportWorkerValidationIssues(
     });
   }
 
-  const mobile = input.mobile.trim();
-  if (!mobile) {
+  const mobile = normalizeIndianMobile(input.mobile);
+  if (!input.mobile.trim()) {
     issues.push({
       field: "mobile",
       label: "Mobile Number",
@@ -77,7 +78,7 @@ export function getImportWorkerValidationIssues(
   }
 
   if (input.alternateMobile?.trim()) {
-    const alt = input.alternateMobile.trim();
+    const alt = normalizeIndianMobile(input.alternateMobile);
     if (!/^\d{10}$/.test(alt)) {
       issues.push({
         field: "mobile",
@@ -122,6 +123,12 @@ export function getImportWorkerValidationIssues(
       field: "area",
       label: "Area",
       message: "Required — enter area.",
+    });
+  } else if (/^\d+$/.test(input.area.trim())) {
+    issues.push({
+      field: "area",
+      label: "Area",
+      message: "Area must be a place name, not only numbers.",
     });
   }
 

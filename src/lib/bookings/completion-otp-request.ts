@@ -2,12 +2,13 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import type { CustomerPreferredLanguage } from "@/lib/customers/types";
 import {
   COMPLETION_OTP_MAX_ATTEMPTS,
+  hashCompletionOtp,
   requestCompletionOtp,
   type RequestCompletionOtpResult,
 } from "@/lib/bookings/completion-otp";
 import { getConversationForCustomer, updateConversation } from "@/lib/whatsapp/conversation";
-import { sendWhatsAppText } from "@/lib/whatsapp/client";
-import { canExposeDevOtpInApi, isWhatsappMockSendEnabled } from "@/lib/env/runtime";
+import { sendCompletionOtpWhatsAppFirst } from "@/lib/notifications/whatsapp-first";
+import { canExposeDevOtpInApi, isSmsFallbackEnabled } from "@/lib/env/runtime";
 import { completionOtpCustomerMessage } from "@/lib/whatsapp/completion-messages";
 
 export interface CompleteOtpRequestResult extends RequestCompletionOtpResult {
@@ -28,7 +29,7 @@ export async function executeCompletionOtpRequest(
   }
 
   if (result.alreadySent) {
-    return { ...result, messageSent: false };
+    return { ...result, messageSent: true };
   }
 
   const rawOtp = result.internalNotifyOtp;
@@ -56,6 +57,36 @@ export async function executeCompletionOtpRequest(
     .eq("id", input.bookingId)
     .maybeSingle();
 
+  const body = completionOtpCustomerMessage(lang, rawOtp);
+  const delivered = await sendCompletionOtpWhatsAppFirst(result.customerMobile, body, rawOtp, {
+    supabase,
+    idempotencyKey: `completion-otp:${input.bookingId}:${hashCompletionOtp(rawOtp)}`,
+  });
+  if (delivered.whatsapp.ambiguous) {
+    return { ...result, ok: false, messageSent: false, error: "delivery_unconfirmed" };
+  }
+  const messageSent = delivered.whatsapp.ok || (isSmsFallbackEnabled() && Boolean(delivered.sms?.ok));
+
+  if (!messageSent) {
+    await supabase
+      .from("booking")
+      .update({
+        completion_otp_hash: null,
+        otp_generated_at: null,
+        otp_expires_at: null,
+        otp_attempts: 0,
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", input.bookingId)
+      .eq("worker_id", input.workerId)
+      .eq("otp_verified", false);
+    console.error("[completion-otp] WhatsApp send failed", {
+      bookingId: input.bookingId,
+      error: delivered.whatsapp.error ?? "send_failed",
+    });
+    return { ...result, ok: false, error: "otp_not_delivered", messageSent: false };
+  }
+
   const conv = await getConversationForCustomer(supabase, {
     mobile: result.customerMobile,
     customerId: bookingRow?.customer_id ? String(bookingRow.customer_id) : null,
@@ -68,20 +99,19 @@ export async function executeCompletionOtpRequest(
         ...(conv.data.context as Record<string, unknown>),
         phase: "otp_pending",
         booking_id: input.bookingId,
-        ...(canExposeDevOtpInApi() && isWhatsappMockSendEnabled()
+        ...(canExposeDevOtpInApi() && (delivered.whatsapp.mocked || delivered.sms?.mocked)
           ? { dev_completion_otp: rawOtp }
           : {}),
       },
     });
   }
 
-  const body = completionOtpCustomerMessage(lang, rawOtp);
-  const send = await sendWhatsAppText(result.customerMobile, body);
-
   return {
     ...result,
-    ...(canExposeDevOtpInApi() && isWhatsappMockSendEnabled() ? { devOtp: rawOtp } : {}),
-    messageSent: send.ok,
+    ...(canExposeDevOtpInApi() && (delivered.whatsapp.mocked || delivered.sms?.mocked)
+      ? { devOtp: rawOtp }
+      : {}),
+    messageSent: true,
   };
 }
 

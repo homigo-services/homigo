@@ -1,10 +1,10 @@
-import { devOnlyJsonResponse } from "@/lib/dev/guard";
+import { devMutationAllowed } from "@/lib/dev/guard";
 import { resetWhatsAppTestCustomer } from "@/lib/dev/whatsapp-test-cleanup";
 import { createSupabaseServiceClient } from "@/lib/supabase-server";
 import { normalizeWhatsAppMobile } from "@/lib/whatsapp/parser";
 
 export async function POST(request: Request) {
-  const blocked = devOnlyJsonResponse();
+  const blocked = devMutationAllowed(request);
   if (blocked) return blocked;
 
   let body: { mobile?: string };
@@ -37,5 +37,6 @@ export async function POST(request: Request) {
     return Response.json({ error: result.error }, { status: 500 });
   }
 
-  return Response.json({ ok: true, mobile });
+  const masked = mobile.length > 4 ? `****${mobile.slice(-4)}` : "****";
+  return Response.json({ ok: true, mobile: masked });
 }

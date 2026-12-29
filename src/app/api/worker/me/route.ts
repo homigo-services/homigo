@@ -1,8 +1,12 @@
 import { NextResponse } from "next/server";
 import { createSupabaseServiceClient } from "@/lib/supabase-server";
+import { fixtureWorkerProfile, isUiFixtureMode } from "@/lib/dev/ui-fixture";
 import { requireWorkerApiSession } from "@/lib/workers/auth";
 
 export async function GET(request: Request) {
+  if (isUiFixtureMode()) {
+    return NextResponse.json({ ok: true, worker: fixtureWorkerProfile });
+  }
   try {
     const supabase = createSupabaseServiceClient();
     const auth = await requireWorkerApiSession(supabase, request);

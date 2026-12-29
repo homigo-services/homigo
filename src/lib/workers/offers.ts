@@ -1,12 +1,18 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { isNonProductionRuntime } from "@/lib/env/runtime";
+import { assignmentHoldReason } from "@/lib/locations/booking-area";
 import { canAssignNearbyWorker } from "@/lib/whatsapp/address-validate";
-import { updateServiceRequestStatus } from "@/lib/service-requests/queries";
 import {
+  currentWebhookLease,
+  isWebhookRpcMissing,
+  parseRpcObject,
+  WebhookOwnershipLost,
+} from "@/lib/whatsapp/webhook-lease";
+import {
+  type BatchStatusSummary,
   getBatchStatus,
   matchWorkersForServiceRequest,
   OFFER_BATCH_TTL_MINUTES,
-  type BatchStatusSummary,
 } from "./matching";
 import {
   buildWorkerOfferAcceptPath,
@@ -62,8 +68,53 @@ export async function createWorkerOffersForBatch(
   const devAcceptLinks: DevOfferAcceptLink[] = [];
 
   for (const workerId of input.workerIds) {
+    const lease = currentWebhookLease();
+    if (lease?.lost) throw new WebhookOwnershipLost();
     const rawToken = generateOfferAcceptToken();
     const tokenHash = hashOfferAcceptToken(rawToken);
+
+    if (lease) {
+      const fenced = await supabase.rpc("insert_worker_offer_as_owner", {
+        p_message_id: lease.messageId,
+        p_token: lease.token,
+        p_service_request_id: input.serviceRequestId,
+        p_worker_id: workerId,
+        p_batch_number: batchNumber,
+        p_expires_at: expiresAt,
+        p_accept_token_hash: tokenHash,
+      });
+      if (fenced.error) {
+        if (isWebhookRpcMissing(fenced.error.message))
+          throw new WebhookOwnershipLost();
+        return { offers, devAcceptLinks, error: fenced.error.message };
+      }
+      const body = parseRpcObject(fenced.data);
+      if (body?.ok !== true) {
+        if (body?.error === "ownership_lost") throw new WebhookOwnershipLost();
+        return {
+          offers,
+          devAcceptLinks,
+          error: String(body?.error ?? "offer insert failed"),
+        };
+      }
+      const row = (body.row ?? {}) as Record<string, unknown>;
+      offers.push({
+        id: String(row.id),
+        worker_id: String(row.worker_id),
+        expires_at: String(row.expires_at),
+        batch_number: Number(row.batch_number),
+      });
+      if (body.created === true && isNonProductionRuntime()) {
+        devAcceptLinks.push({
+          offerId: String(row.id),
+          workerId,
+          workerName: input.workerNames?.get(workerId) ?? workerId.slice(0, 8),
+          acceptPath: buildWorkerOfferAcceptPath(rawToken),
+          expiresAt: String(row.expires_at),
+        });
+      }
+      continue;
+    }
 
     const { data, error } = await supabase
       .from("worker_service_offers")
@@ -142,8 +193,11 @@ export async function startWorkerMatchingBatch1(
     area: string;
     pincode: string;
     addressLine?: string | null;
+    flatNumber?: string | null;
+    buildingName?: string | null;
   },
 ): Promise<StartWorkerMatchingResult> {
+  if (currentWebhookLease()?.lost) throw new WebhookOwnershipLost();
   const existing = await getBatchStatus(supabase, input.serviceRequestId, 1);
   if (existing.error) {
     return {
@@ -174,14 +228,15 @@ export async function startWorkerMatchingBatch1(
   const area = input.area?.trim() || String(srRow?.area ?? "");
   const pincode = input.pincode?.trim() || String(srRow?.pincode ?? "");
   const addressLine =
-    input.addressLine?.trim() ||
-    (srRow?.address ? String(srRow.address) : "");
+    input.addressLine?.trim() || (srRow?.address ? String(srRow.address) : "");
 
   if (
     !canAssignNearbyWorker({
       area,
       pincode,
       addressLine,
+      flatNumber: input.flatNumber,
+      buildingName: input.buildingName,
     })
   ) {
     return {
@@ -193,12 +248,24 @@ export async function startWorkerMatchingBatch1(
     };
   }
 
+  if (assignmentHoldReason(area, pincode)) {
+    return {
+      batch: existing.data,
+      offers: [],
+      devAcceptLinks: [],
+      serviceId: null,
+      error: "area_verification_pending",
+    };
+  }
+
   const matched = await matchWorkersForServiceRequest(supabase, {
     serviceId: input.serviceId,
     serviceType: input.serviceType,
     area,
     pincode,
     addressLine,
+    flatNumber: input.flatNumber,
+    buildingName: input.buildingName,
   });
 
   if (matched.error) {
@@ -212,12 +279,10 @@ export async function startWorkerMatchingBatch1(
   }
 
   if (matched.workers.length === 0) {
-    await updateServiceRequestStatus(supabase, input.serviceRequestId, "worker_not_found");
-
     workerLog("WORKER-MATCHING", {
       serviceRequestId: input.serviceRequestId,
-      status: "worker_not_found",
-      result: "no_eligible_workers",
+      status: "new",
+      result: "pending_admin_review",
     });
 
     return {

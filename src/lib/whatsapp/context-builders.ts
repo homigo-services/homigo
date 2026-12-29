@@ -9,6 +9,7 @@ export const BOOKING_CONTEXT_KEYS = [
   "service_menu",
   "service_id",
   "service_name",
+  "custom_service_name",
   "collecting_field",
   "original_message",
   "service_date",
@@ -39,6 +40,14 @@ export const BOOKING_CONTEXT_KEYS = [
   "booking_address_line",
   "booking_flat_number",
   "booking_building_name",
+  "booking_landmark",
+  "booking_latitude",
+  "booking_longitude",
+  "booking_location_name",
+  "booking_location_address",
+  "address_clarify_mode",
+  "address_clarify_token",
+  "address_clarify_repeats",
   "booking_location_active",
   "booking_service_area_status",
   "awaiting_new_location",
@@ -127,7 +136,10 @@ export function preserveCollectedBookingProgress(
     whatsapp_onboarding_started: base.whatsapp_onboarding_started,
     service_id: base.service_id,
     service_name: base.service_name,
+    custom_service_name: base.custom_service_name,
     original_message: base.original_message,
+    problem_description: base.problem_description,
+    problem_collected: base.problem_collected,
     service_date: base.service_date,
     preferred_time_slot: base.preferred_time_slot,
     service_menu: base.service_menu,
@@ -146,12 +158,23 @@ export function preserveCollectedBookingProgress(
     pending_building_name: base.pending_building_name,
     booking_area: base.booking_area,
     booking_pincode: base.booking_pincode,
+    booking_city: base.booking_city,
     booking_address_line: base.booking_address_line,
     booking_flat_number: base.booking_flat_number,
     booking_building_name: base.booking_building_name,
+    booking_landmark: base.booking_landmark,
+    booking_latitude: base.booking_latitude,
+    booking_longitude: base.booking_longitude,
+    booking_location_name: base.booking_location_name,
+    booking_location_address: base.booking_location_address,
+    address_clarify_mode: base.address_clarify_mode,
+    address_clarify_token: base.address_clarify_token,
+    address_clarify_repeats: base.address_clarify_repeats,
     booking_location_active: base.booking_location_active,
     booking_service_area_status: base.booking_service_area_status,
     awaiting_new_location: base.awaiting_new_location,
+    new_draft_active: base.new_draft_active,
+    preserved_active_work_ids: base.preserved_active_work_ids,
   };
 }
 
@@ -260,7 +283,10 @@ export function buildServiceMenuContext(
       preserved?.language_confirmed_at ?? new Date().toISOString(),
     whatsapp_onboarding_started: whatsappOnboardingStarted ?? true,
     service_menu: menu,
-    phase: preserved?.service_id ? "booking" : CONVERSATION_PHASE_READY,
+    phase:
+      preserved?.service_id || preserved?.custom_service_name
+        ? "booking"
+        : CONVERSATION_PHASE_READY,
   };
 }
 
@@ -274,7 +300,7 @@ export function buildRateRejectContext(base: ConversationContext): ConversationC
 }
 
 export function hasValidBookingServiceContext(ctx: ConversationContext): boolean {
-  return Boolean(ctx.service_id);
+  return Boolean(ctx.service_id) || Boolean(String(ctx.custom_service_name ?? "").trim());
 }
 
 /** A newly extracted service must not inherit an old date/slot. */

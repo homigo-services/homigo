@@ -7,6 +7,12 @@ const LOCAL_OFFER_EXPIRY_MS = 60_000;
 export async function register(): Promise<void> {
   assertLocalDevSafety();
 
+  if (process.env.HOMIGO_LIVE_WHATSAPP_TEST === "true") {
+    console.log(
+      "[homigo] live WhatsApp test: text replies call Meta Graph API; SMS and Razorpay stay mocked",
+    );
+  }
+
   if (process.env.NEXT_RUNTIME === "edge") return;
   if (!shouldRunLocalOfferExpiryTicker()) {
     if (isNonProductionRuntime()) {

@@ -20,7 +20,11 @@ export function getSmsProvider(): SmsProvider {
     // Never silently mock in production even if SMS_PROVIDER=mock is set.
     return isProductionRuntime() ? "none" : "mock";
   }
-  if (raw === "twilio" || raw === "msg91") return raw;
+  if (raw === "twilio") {
+    // Palghar production is India-only. Twilio is never a live provider there.
+    return isProductionRuntime() ? "none" : "twilio";
+  }
+  if (raw === "msg91") return raw;
   return "none";
 }
 
@@ -62,32 +66,85 @@ async function sendViaTwilio(to: string, body: string): Promise<SmsSendResult> {
   return { ok: true, messageId: json.sid };
 }
 
-async function sendViaMsg91(to: string, body: string): Promise<SmsSendResult> {
-  const authKey = process.env.SMS_MSG91_AUTH_KEY;
-  const sender = process.env.SMS_MSG91_SENDER_ID ?? "HOMIGO";
-
-  if (!authKey) {
-    return { ok: false, error: "MSG91 auth key not configured" };
+async function sendMsg91Flow(
+  to: string,
+  templateEnvName: string,
+  variables: Record<string, string>,
+): Promise<SmsSendResult> {
+  const authKey = process.env.SMS_MSG91_AUTH_KEY?.trim();
+  const templateId = process.env[templateEnvName]?.trim();
+  if (!authKey || !templateId) {
+    return { ok: false, error: `MSG91 template not configured (${templateEnvName})` };
   }
 
-  const res = await fetch("https://api.msg91.com/api/v2/sendsms", {
+  const res = await fetch("https://control.msg91.com/api/v5/flow", {
     method: "POST",
     headers: { authkey: authKey, "Content-Type": "application/json" },
     body: JSON.stringify({
-      sender,
-      route: "4",
-      country: "91",
-      sms: [{ message: body, to: [normalizeMobile(to)] }],
+      template_id: templateId,
+      short_url: "0",
+      recipients: [{ mobiles: normalizeMobile(to), ...variables }],
     }),
   });
 
   if (!res.ok) {
-    return { ok: false, error: `MSG91 HTTP ${res.status}` };
+    return { ok: false, error: `MSG91 flow HTTP ${res.status}` };
   }
-  return { ok: true, messageId: `msg91_${Date.now()}` };
+  return { ok: true, messageId: `msg91_flow_${Date.now()}` };
 }
 
-/** Send SMS to worker mobile. Uses configured provider; mock in dev. */
+/** DLT template SMS. Never uses free-text v2/sendsms. */
+export async function sendSmsTemplate(
+  to: string,
+  templateEnvName: string,
+  variables: Record<string, string>,
+): Promise<SmsSendResult> {
+  if (getSmsProvider() === "mock" || isSmsMockSendEnabled()) {
+    console.log("[sms:mock]", { template: templateEnvName, provider: "none" });
+    return { ok: true, mocked: true, messageId: MOCK_SMS_PROVIDER_MESSAGE_ID };
+  }
+  if (getSmsProvider() !== "msg91") {
+    return { ok: false, error: "SMS provider not configured (set SMS_PROVIDER=msg91)" };
+  }
+  return sendMsg91Flow(to, templateEnvName, variables);
+}
+
+/**
+ * Worker login OTP only. Never uses Twilio, WhatsApp, or the notification SMS body.
+ * Production always uses the MSG91 OTP API. Mock short-circuits before any network call.
+ */
+export async function sendWorkerLoginOtp(to: string, otp: string): Promise<SmsSendResult> {
+  if (getSmsProvider() === "mock" || isSmsMockSendEnabled()) {
+    console.log("[sms:mock]", { length: String(otp).length, provider: "none" });
+    return { ok: true, mocked: true, messageId: MOCK_SMS_PROVIDER_MESSAGE_ID };
+  }
+
+  const authKey = process.env.SMS_MSG91_AUTH_KEY?.trim();
+  const templateId = process.env.SMS_MSG91_OTP_TEMPLATE_ID?.trim();
+  if (!authKey || !templateId) {
+    return { ok: false, error: "MSG91 OTP template not configured" };
+  }
+
+  const res = await fetch("https://control.msg91.com/api/v5/otp", {
+    method: "POST",
+    headers: { authkey: authKey, "Content-Type": "application/json" },
+    body: JSON.stringify({
+      template_id: templateId,
+      mobile: normalizeMobile(to),
+      otp,
+    }),
+  });
+
+  if (!res.ok) {
+    return { ok: false, error: `MSG91 OTP HTTP ${res.status}` };
+  }
+  return { ok: true, messageId: `msg91_otp_${Date.now()}` };
+}
+
+/**
+ * Legacy free-text entry. Mock still short-circuits for local tests.
+ * Live MSG91 never uses v2/sendsms; callers must use sendSmsTemplate.
+ */
 export async function sendSmsText(to: string, body: string): Promise<SmsSendResult> {
   const provider = getSmsProvider();
 
@@ -97,7 +154,9 @@ export async function sendSmsText(to: string, body: string): Promise<SmsSendResu
   }
 
   if (provider === "twilio") return sendViaTwilio(to, body);
-  if (provider === "msg91") return sendViaMsg91(to, body);
 
-  return { ok: false, error: "SMS provider not configured (set SMS_PROVIDER)" };
+  return {
+    ok: false,
+    error: "Free-text SMS is disabled. Set an MSG91 DLT template id and use sendSmsTemplate.",
+  };
 }

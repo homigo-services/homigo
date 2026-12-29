@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { getProductionMockMisconfigWarnings, isCashOnlyPilotEnabled } from "@/lib/env/runtime";
+import { getProductionMockMisconfigWarnings, isCashOnlyPilotEnabled, isSmsFallbackEnabled } from "@/lib/env/runtime";
 import { getRazorpayConfig } from "@/lib/payments/razorpay";
 import { getWhatsappConfigStatus } from "@/lib/whatsapp/config";
 
@@ -15,11 +15,10 @@ export async function GET() {
     cron_secret: Boolean(process.env.CRON_SECRET?.trim()),
     whatsapp_configured: whatsapp.complete,
     whatsapp_app_secret: Boolean(process.env.WHATSAPP_APP_SECRET?.trim()),
-    sms_provider: Boolean(
-      (process.env.SMS_PROVIDER ?? "none").trim() !== "none" ||
-        process.env.SMS_TWILIO_ACCOUNT_SID ||
-        process.env.SMS_MSG91_AUTH_KEY,
-    ),
+    sms_fallback_enabled: isSmsFallbackEnabled(),
+    whatsapp_worker_auth_template: Boolean(process.env.WHATSAPP_WORKER_AUTH_TEMPLATE_NAME?.trim()),
+    whatsapp_worker_offer_template: Boolean(process.env.WHATSAPP_WORKER_OFFER_TEMPLATE_NAME?.trim()),
+    whatsapp_completion_otp_template: Boolean(process.env.WHATSAPP_COMPLETION_OTP_TEMPLATE_NAME?.trim()),
     razorpay_configured: Boolean(razorpay && !razorpay.mockMode),
     app_url: Boolean(process.env.NEXT_PUBLIC_APP_URL?.trim()),
     workers_import_secret: Boolean(process.env.WORKERS_IMPORT_SECRET?.trim()),

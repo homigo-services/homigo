@@ -68,6 +68,8 @@ export interface WorkerDocument {
   rejection_reason?: string | null;
   verified_at?: string | null;
   verified_by?: string | null;
+  /** Set on admin API responses when a private file could not be signed. */
+  preview_unavailable?: boolean;
 }
 
 export interface WorkerDocumentInput {
@@ -177,6 +179,7 @@ export interface WorkerDocumentSlot {
   label: string;
   document: WorkerDocument | null;
   url: string | null;
+  previewUnavailable?: boolean;
   verificationStatus: DocumentVerificationStatus;
   rejectionReason?: string | null;
   verifiedAt?: string | null;

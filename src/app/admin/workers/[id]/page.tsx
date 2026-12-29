@@ -8,9 +8,11 @@ import { DocumentVerificationPanel } from "@/components/admin/workers/DocumentVe
 import { VerificationSummary } from "@/components/admin/workers/VerificationSummary";
 import { WorkerEditForm } from "@/components/admin/workers/WorkerEditForm";
 import { WorkerPhoto } from "@/components/admin/workers/WorkerPhoto";
+import { WorkerFinanceSummary } from "@/components/admin/workers/WorkerFinanceSummary";
 import { WorkerServicesEditor } from "@/components/admin/workers/WorkerServicesEditor";
 import { WorkerServicesList } from "@/components/admin/workers/WorkerServicesList";
 import { WorkerStatusDisplay } from "@/components/admin/workers/WorkerStatusBadge";
+import { fixtureWorkerRecord, isUiFixtureClient } from "@/lib/dev/ui-fixture";
 import { archiveWorkerClient, getWorkerClient } from "@/lib/workers/client-api";
 import { getWorkerDocumentSlots } from "@/lib/workers/documents";
 import {
@@ -38,6 +40,12 @@ export default function WorkerDetailsPage() {
   const fetchWorker = useCallback(async (showLoading = true) => {
     if (showLoading) setLoading(true);
     setError(null);
+
+    if (isUiFixtureClient()) {
+      setWorker(fixtureWorkerRecord());
+      if (showLoading) setLoading(false);
+      return;
+    }
 
     const { data, error: fetchError, notFound } = await getWorkerClient(workerId);
 
@@ -287,6 +295,13 @@ export default function WorkerDetailsPage() {
               experienceYears={worker.experience_years}
             />
           )}
+        </div>
+      </div>
+
+      <div className="rounded-2xl bg-white p-6 shadow-sm">
+        <h2 className="text-lg font-bold text-homigo-primary">Financial Summary</h2>
+        <div className="mt-4">
+          <WorkerFinanceSummary workerId={worker.id} />
         </div>
       </div>
 

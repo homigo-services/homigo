@@ -183,6 +183,12 @@ function matchesAdminSecret(request: Request): boolean {
  * Allows ADMIN_API_SECRET for machine scripts; otherwise requires a live admin session.
  * Worker sessions are never accepted (403).
  */
+export async function resolveAdminActorId(request: Request): Promise<string | null> {
+  if (matchesAdminSecret(request)) return "admin-api-secret";
+  const admin = await resolveAdminSessionFromRequest(request);
+  return admin.ok ? admin.userId : null;
+}
+
 export async function requireAdminApiAccess(
   request: Request,
 ): Promise<NextResponse | null> {

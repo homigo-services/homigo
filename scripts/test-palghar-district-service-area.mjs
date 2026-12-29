@@ -186,8 +186,8 @@ function run() {
 
   log(
     "12. First greeting is English and does not mix languages in the instruction",
-    ONBOARDING_WELCOME_WITH_LANGUAGE.startsWith("Welcome to Homigo.") &&
-      LANGUAGE_SELECTION_PROMPT.includes("Please select your language") &&
+    ONBOARDING_WELCOME_WITH_LANGUAGE.startsWith("Welcome to Homigo!") &&
+      LANGUAGE_SELECTION_PROMPT.includes("Please select your preferred language") &&
       LANGUAGE_CONFIRMATION.en === "Your language is set to English." &&
       LANGUAGE_CONFIRMATION.hi === "आपकी भाषा हिंदी चुन ली गई है।" &&
       LANGUAGE_CONFIRMATION.mr === "तुमची भाषा मराठी निवडली आहे.",

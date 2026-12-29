@@ -1,0 +1,17 @@
+---
+description: Where Homigo modules live and how to test them
+alwaysApply: true
+---
+
+# Homigo architecture pointers
+
+- Webhook: `src/app/api/whatsapp/webhook/route.ts` → `src/lib/whatsapp/handler.ts` → `booking-flow.ts`.
+- Intent and address: `intent-extract.ts`, `address-change-intent.ts`, `location-correction.ts`, `pincode-validate.ts`.
+- Buttons and lists: `interactive.ts`, `parser.ts`, `client.ts`. Text must keep working if interactive send fails.
+- Worker offers: `src/lib/workers/matching.ts`, `offers.ts`, `offer-actions.ts`.
+- Completion OTP: `src/lib/bookings/completion-otp.ts`. Cash: `cash-payment-completion.ts`.
+- Session gate: `src/proxy.ts`, not `src/middleware.ts`.
+
+Offline chat tests use `node --experimental-strip-types --import ./scripts/register-ts-resolve.mjs`. Do not run `test:whatsapp:e2e`, `test:whatsapp:booking`, or `test:conversation:inactivity` unless a server and database are intended. They can write Supabase.
+
+Schema notes: table `service-request` is hyphenated. `booking.sevice_request_id` and `booking.Payment_mode` keep their legacy spellings. Problem text is conversation JSON `problem_description`, copied into `service-request.original_message`. Do not add columns without an approved migration.

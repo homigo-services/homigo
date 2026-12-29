@@ -1,13 +1,24 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
+import {
+  currentWebhookLease,
+  isWebhookRpcMissing,
+  parseRpcObject,
+  WebhookOwnershipLost,
+} from "@/lib/whatsapp/webhook-lease";
 import { fetchServiceCatalog } from "./service-resolver";
 import type { Worker } from "./types";
 
 import { WORKER_BATCH_SIZE } from "@/lib/whatsapp/homigo-services";
 import { canAssignNearbyWorker, isSpecificArea } from "@/lib/whatsapp/address-validate";
+import { assignmentHoldReason } from "@/lib/locations/booking-area";
 import {
   validateAreaAndPincode,
   workerMatchesCustomerServiceArea,
 } from "@/lib/whatsapp/pincode-validate";
+import {
+  excludeRestrictedWorkers,
+  loadRestrictedWorkerIds,
+} from "@/lib/finance/restrictions";
 
 export const MAX_MATCHED_WORKERS = WORKER_BATCH_SIZE;
 export const OFFER_BATCH_TTL_MINUTES = 30;
@@ -78,6 +89,24 @@ export async function cancelPendingOffersForServiceRequest(
   const id = String(serviceRequestId ?? "").trim();
   if (!id) return { cancelled: 0, error: null };
 
+  const lease = currentWebhookLease();
+  if (lease) {
+    if (lease.lost) throw new WebhookOwnershipLost();
+    const fenced = await supabase.rpc("cancel_pending_offers_as_owner", {
+      p_message_id: lease.messageId,
+      p_token: lease.token,
+      p_service_request_id: id,
+    });
+    if (fenced.error) {
+      if (isWebhookRpcMissing(fenced.error.message)) throw new WebhookOwnershipLost();
+      return { cancelled: 0, error: fenced.error.message };
+    }
+    const body = parseRpcObject(fenced.data);
+    if (body?.error === "ownership_lost") throw new WebhookOwnershipLost();
+    if (body?.ok !== true) return { cancelled: 0, error: String(body?.error ?? "offer cancel failed") };
+    return { cancelled: Number(body.cancelled ?? 0), error: null };
+  }
+
   const { data, error } = await supabase
     .from("worker_service_offers")
     .update({ status: "cancelled", updated_at: nowIso })
@@ -121,15 +150,16 @@ export async function canAdvanceMatchingAfterExpiry(
 
   const { data: conversation } = await supabase
     .from("whatsapp_conversations")
-    .select("id, last_message_at")
+    .select("id, last_message_at, state")
     .eq("service_request_id", serviceRequestId)
-    .eq("state", "worker_assignment")
     .maybeSingle();
-  if (!conversation?.id) return false;
 
-  const lastMs = new Date(String(conversation.last_message_at ?? "")).getTime();
-  if (!Number.isFinite(lastMs) || Date.now() - lastMs > 24 * 60 * 60 * 1000) {
-    return false;
+  // The customer chat can move on after confirmation. Matching stays on the request.
+  if (conversation?.state === "worker_assignment") {
+    const lastMs = new Date(String(conversation.last_message_at ?? "")).getTime();
+    if (!Number.isFinite(lastMs) || Date.now() - lastMs > 24 * 60 * 60 * 1000) {
+      return false;
+    }
   }
 
   return true;
@@ -152,6 +182,8 @@ export interface MatchWorkersInput {
   area: string;
   pincode: string;
   addressLine?: string | null;
+  flatNumber?: string | null;
+  buildingName?: string | null;
   excludeWorkerIds?: string[];
 }
 
@@ -232,7 +264,10 @@ export function rankWorkersInServiceArea(
 
   const eligible = workers.filter((worker) => {
     if (excludeWorkerIds?.includes(worker.id)) return false;
-    return workerMatchesCustomerServiceArea(worker, customer);
+    return workerMatchesCustomerServiceArea(
+      { id: worker.id, area: worker.area, pincode: worker.pincode },
+      customer,
+    );
   });
 
   addWorkers(
@@ -269,6 +304,10 @@ export async function matchWorkersForServiceRequest(
 
   const serviceId = resolved.serviceId;
 
+  if (assignmentHoldReason(input.area, input.pincode)) {
+    return { workers: [], serviceId, error: "area_verification_pending" };
+  }
+
   if (!isSpecificArea(input.area) || !validateAreaAndPincode({
     area: input.area,
     pincode: input.pincode,
@@ -283,6 +322,8 @@ export async function matchWorkersForServiceRequest(
       area: input.area,
       pincode: input.pincode,
       addressLine: input.addressLine,
+      flatNumber: input.flatNumber,
+      buildingName: input.buildingName,
     })
   ) {
     return { workers: [], serviceId, error: "incomplete_location" };
@@ -319,17 +360,21 @@ export async function matchWorkersForServiceRequest(
     return { workers: [], serviceId, error: workerError.message };
   }
 
+  const restrictedIds = await loadRestrictedWorkerIds(supabase);
   const ranked = rankWorkersInServiceArea(
-    (workers ?? []).map((row) => {
-      const record = row as Record<string, unknown>;
-      return {
-        id: String(record.id),
-        name: workerName(record),
-        mobile: String(record.mobile_number ?? ""),
-        area: record.area ? String(record.area) : null,
-        pincode: record.pincode ? String(record.pincode) : null,
-      };
-    }),
+    excludeRestrictedWorkers(
+      (workers ?? []).map((row) => {
+        const record = row as Record<string, unknown>;
+        return {
+          id: String(record.id),
+          name: workerName(record),
+          mobile: String(record.mobile_number ?? ""),
+          area: record.area ? String(record.area) : null,
+          pincode: record.pincode ? String(record.pincode) : null,
+        };
+      }),
+      restrictedIds,
+    ),
     { area: input.area, pincode: input.pincode },
     input.excludeWorkerIds,
   );

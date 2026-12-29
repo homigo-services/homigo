@@ -6,6 +6,7 @@ import type { DashboardBookingRow, DashboardStat } from "@/lib/admin-data";
 import { formatCurrency, formatDate } from "@/lib/bookings/helpers";
 import { listBookings, getBookingStats } from "@/lib/bookings/queries";
 import { getCustomerStats } from "@/lib/customers/queries";
+import { FIXTURE_LABEL, isUiFixtureMode } from "@/lib/dev/ui-fixture";
 import { createSupabaseServerClient } from "@/lib/supabase-server";
 
 async function loadDashboardData(): Promise<{
@@ -13,6 +14,29 @@ async function loadDashboardData(): Promise<{
   recentBookings: DashboardBookingRow[];
   error: string | null;
 }> {
+  if (isUiFixtureMode()) {
+    return {
+      stats: [
+        { label: "Total Bookings", value: "1", change: FIXTURE_LABEL, trend: "neutral" },
+        { label: "Pending Jobs", value: "1", change: "fixture sample", trend: "neutral" },
+        { label: "Completed Jobs", value: "0", change: "fixture sample", trend: "neutral" },
+        { label: "Total Customers", value: "1", change: "FIXTURE Customer A", trend: "neutral" },
+        { label: "Cancelled", value: "0", change: "fixture sample", trend: "neutral" },
+        { label: "Revenue (Paid)", value: formatCurrency(0), change: "no live cash", trend: "neutral" },
+      ],
+      recentBookings: [
+        {
+          id: "fixture-booking-pending",
+          customerName: "FIXTURE Customer A",
+          service: "AC Technician",
+          worker: "FIXTURE Worker",
+          status: "assigned",
+          date: "02 Jan 2026",
+        },
+      ],
+      error: null,
+    };
+  }
   try {
     const supabase = createSupabaseServerClient();
     const [bookingStats, customerStats, recentResult] = await Promise.all([

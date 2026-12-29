@@ -1,8 +1,9 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { CustomerPreferredLanguage } from "@/lib/customers/types";
 import type { PaymentMode } from "@/lib/bookings/types";
-import { sendWhatsAppText } from "./client";
+import { sendWhatsAppButtons, sendWhatsAppText } from "./client";
 import { type ConversationContext, updateConversation, finalizeConversationAfterBookingCompleted } from "./conversation";
+import { clearActiveBookingNavContext } from "./conversation-context";
 import {
   bookingConfirmedAwaitOtpMessage,
   cashPaymentPendingMessage,
@@ -10,15 +11,19 @@ import {
   invalidPaymentModeReply,
   noOtpPendingMessage,
   paymentModeAlreadySelectedMessage,
+  paymentModeButtons,
   paymentModeMenu,
+  paymentModePromptBody,
   paymentModeSavedMessage,
   upiPaymentLinkMessage,
   upiPaymentPendingMessage,
 } from "./completion-messages";
-import { COMPLETED_BOOKING_NUDGE } from "./messages";import {
-  HOMIGO_CASH_PAYMENT_AMOUNT,
-  HOMIGO_UPI_PAYMENT_AMOUNT,
-} from "./homigo-services";
+import { COMPLETED_BOOKING_NUDGE } from "./messages";
+import { resolveCollectableAmount } from "@/lib/finance/collectable";
+import {
+  confirmVisitOnlyByCustomer,
+  parseVisitOnlyCustomerReply,
+} from "@/lib/finance/visit-only";
 import type { WhatsappConversation } from "./types";
 import { extractBookingIntent } from "./intent-extract";
 import { parsePaymentModeSelection } from "./payment-mode";
@@ -58,9 +63,34 @@ function bookingRefFromId(bookingId: string): string {
   return bookingId.replace(/-/g, "").slice(0, 8).toUpperCase();
 }
 
-function paymentFinalAmount(mode: StoredPaymentMode): number {
-  return mode === "cash" ? HOMIGO_CASH_PAYMENT_AMOUNT : HOMIGO_UPI_PAYMENT_AMOUNT;
+async function paymentFinalAmount(
+  supabase: SupabaseClient,
+  booking: {
+    final_amount?: number | null;
+    visit_only_customer_confirmed_at?: string | null;
+  },
+  _mode: StoredPaymentMode,
+): Promise<number> {
+  return resolveCollectableAmount(supabase, booking);
 }
+
+type ConversationBookingRow = {
+  id: string;
+  Payment_mode: string | null;
+  payment_status: string | null;
+  payment_received_at: string | null;
+  booking_status: string | null;
+  customer_id: string;
+  worker_id: string | null;
+  otp_verified: boolean | null;
+  completion_otp_hash: string | null;
+  otp_expires_at: string | null;
+  otp_attempts: number | null;
+  final_amount: number | null;
+  sevice_request_id: string | null;
+  visit_only_customer_confirmed_at?: string | null;
+  visit_only_requested_at?: string | null;
+};
 
 async function loadBookingForConversation(
   supabase: SupabaseClient,
@@ -72,13 +102,24 @@ async function loadBookingForConversation(
 
   if (!bookingId) return { booking: null, error: "No booking linked" };
 
-  const { data, error } = await supabase
+  const full = await supabase
     .from("booking")
     .select(
-      "id, Payment_mode, payment_status, payment_received_at, booking_status, customer_id, worker_id, otp_verified, completion_otp_hash, otp_expires_at, otp_attempts, final_amount, sevice_request_id",
+      "id, Payment_mode, payment_status, payment_received_at, booking_status, customer_id, worker_id, otp_verified, completion_otp_hash, otp_expires_at, otp_attempts, final_amount, sevice_request_id, visit_only_customer_confirmed_at, visit_only_requested_at",
     )
     .eq("id", bookingId)
     .maybeSingle();
+  const fallback = full.error
+    ? await supabase
+        .from("booking")
+        .select(
+          "id, Payment_mode, payment_status, payment_received_at, booking_status, customer_id, worker_id, otp_verified, completion_otp_hash, otp_expires_at, otp_attempts, final_amount, sevice_request_id",
+        )
+        .eq("id", bookingId)
+        .maybeSingle()
+    : full;
+  const data = fallback.data as ConversationBookingRow | null;
+  const error = fallback.error;
 
   if (error || !data) return { booking: null, error: error?.message ?? "Booking not found" };
 
@@ -118,7 +159,7 @@ async function resolveTerminalBookingReply(
     bookingId: booking.id,
     serviceRequestId: booking.sevice_request_id,
     paymentMode: mode,
-    finalAmount: Number(booking.final_amount) || paymentFinalAmount(mode),
+    finalAmount: Number(booking.final_amount) || 0,
     messageId,
   });
   const send = await sendWhatsAppText(customerMobile, COMPLETED_BOOKING_NUDGE[lang]);
@@ -135,8 +176,30 @@ async function savePaymentMode(
   bookingId: string,
   mode: StoredPaymentMode,
 ): Promise<string | null> {
-  const finalAmount = paymentFinalAmount(mode);
-  const { error } = await supabase
+  const loaded = await supabase
+    .from("booking")
+    .select("id, final_amount, otp_verified, visit_only_customer_confirmed_at")
+    .eq("id", bookingId)
+    .maybeSingle();
+  const fallback = loaded.error
+    ? await supabase
+        .from("booking")
+        .select("id, final_amount, otp_verified")
+        .eq("id", bookingId)
+        .maybeSingle()
+    : loaded;
+  const booking = (fallback.data ?? {
+    id: bookingId,
+    final_amount: null,
+    otp_verified: true,
+  }) as {
+    id: string;
+    final_amount: number | null;
+    otp_verified: boolean | null;
+    visit_only_customer_confirmed_at?: string | null;
+  };
+  const finalAmount = await paymentFinalAmount(supabase, booking, mode);
+  let query = supabase
     .from("booking")
     .update({
       Payment_mode: mode satisfies PaymentMode,
@@ -145,8 +208,11 @@ async function savePaymentMode(
       updated_at: new Date().toISOString(),
     })
     .eq("id", bookingId)
-    .is("payment_received_at", null)
-    .eq("otp_verified", true);
+    .is("payment_received_at", null);
+  if (!booking.visit_only_customer_confirmed_at) {
+    query = query.eq("otp_verified", true);
+  }
+  const { error } = await query;
 
   return error?.message ?? null;
 }
@@ -237,7 +303,46 @@ export async function handleServiceCompletionInbound(
 
   const booking = loaded.booking;
 
-  if (booking.otp_verified || ctx.phase === "payment_selection") {
+  if (ctx.phase === "visit_only_confirmation" || booking.visit_only_requested_at) {
+    const choice = parseVisitOnlyCustomerReply(text);
+    if (choice === "confirm") {
+      const confirmed = await confirmVisitOnlyByCustomer(supabase, booking.id);
+      if (!confirmed.ok) {
+        const send = await sendWhatsAppText(customerMobile, customerAwaitingWorkerOtpMessage(lang));
+        return { handled: true, replied: send.ok };
+      }
+      return handlePaymentSelectionInbound(
+        supabase,
+        conversation,
+        customerMobile,
+        lang,
+        messageId,
+        "",
+      );
+    }
+    if (choice === "service") {
+      const send = await sendWhatsAppText(customerMobile, customerAwaitingWorkerOtpMessage(lang));
+      await updateConversation(supabase, conversation.id, {
+        last_message_id: messageId,
+        last_message_at: new Date().toISOString(),
+        context: { ...ctx, phase: "otp_pending", booking_id: booking.id },
+      });
+      return { handled: true, replied: send.ok };
+    }
+    if (ctx.phase === "visit_only_confirmation") {
+      const send = await sendWhatsAppText(
+        customerMobile,
+        "Reply 1 to confirm visit only, or 2 if service work was done.",
+      );
+      return { handled: true, replied: send.ok };
+    }
+  }
+
+  if (
+    booking.otp_verified ||
+    booking.visit_only_customer_confirmed_at ||
+    ctx.phase === "payment_selection"
+  ) {
     return handlePaymentSelectionInbound(
       supabase,
       conversation,
@@ -277,7 +382,7 @@ export async function handlePaymentSelectionInbound(
   const ctx = conversation.context as ConversationContext;
   const loaded = await loadBookingForConversation(supabase, conversation);
 
-  if (!loaded.booking?.otp_verified) {
+  if (!loaded.booking?.otp_verified && !loaded.booking?.visit_only_customer_confirmed_at) {
     const send = await sendWhatsAppText(customerMobile, customerAwaitingWorkerOtpMessage(lang));
     await updateConversation(supabase, conversation.id, {
       state: "service_completion",
@@ -291,6 +396,18 @@ export async function handlePaymentSelectionInbound(
   const booking = loaded.booking;
   const bookingRef = bookingRefFromId(booking.id);
   const existingMode = normalizePaymentMode(booking.Payment_mode);
+  const modeWasExplicitlySelected =
+    Boolean(ctx.payment_mode_selected_at) &&
+    normalizePaymentMode(ctx.payment_mode as string | undefined) === existingMode;
+  const awaitingCashSelection =
+    Boolean(booking.otp_verified || booking.visit_only_customer_confirmed_at) &&
+    String(booking.payment_status ?? "") === "pending" &&
+    !existingMode;
+  const awaitingExplicitSelection =
+    awaitingCashSelection ||
+    ctx.phase === "payment_selection" ||
+    (!modeWasExplicitlySelected &&
+      (ctx.phase === "cash_payment_pending" || ctx.phase === "upi_payment_pending"));
 
   if (isBookingTerminal(booking)) {
     return resolveTerminalBookingReply(
@@ -303,8 +420,8 @@ export async function handlePaymentSelectionInbound(
     );
   }
 
-  if (existingMode) {
-    const amount = paymentFinalAmount(existingMode);
+  if (existingMode && !awaitingExplicitSelection) {
+    const amount = await paymentFinalAmount(supabase, booking, existingMode);
     const body = paymentModeAlreadySelectedMessage(lang, {
       bookingRef,
       mode: existingMode,
@@ -317,7 +434,12 @@ export async function handlePaymentSelectionInbound(
       state: "payment_pending",
       last_message_id: messageId,
       last_message_at: new Date().toISOString(),
-      context: { ...ctx, phase, payment_mode: existingMode, final_amount: amount },
+      context: {
+        ...clearActiveBookingNavContext(ctx),
+        phase,
+        payment_mode: existingMode,
+        final_amount: amount,
+      },
     });
     return { handled: true, replied: send.ok };
   }
@@ -331,13 +453,25 @@ export async function handlePaymentSelectionInbound(
     }
   }
   if (!selected) {
-    const body = text.trim().length > 0 ? invalidPaymentModeReply(lang) : paymentModeMenu(lang);
-    const send = await sendWhatsAppText(customerMobile, body);
+    const invalid = text.trim().length > 0;
+    const body = invalid ? invalidPaymentModeReply(lang) : paymentModePromptBody(lang);
+    const amount = await paymentFinalAmount(supabase, booking, "cash");
+    const fallbackBody = invalid ? body : paymentModeMenu(lang, amount);
+    const send = await sendWhatsAppButtons(
+      customerMobile,
+      body,
+      paymentModeButtons(amount),
+      fallbackBody,
+    );
     await updateConversation(supabase, conversation.id, {
       state: "service_completion",
       last_message_id: messageId,
       last_message_at: new Date().toISOString(),
-      context: { ...ctx, phase: "payment_selection" },
+      context: {
+        ...clearActiveBookingNavContext(ctx),
+        phase: "payment_selection",
+        booking_id: booking.id,
+      },
     });
     return { handled: true, replied: send.ok };
   }
@@ -345,7 +479,7 @@ export async function handlePaymentSelectionInbound(
   const saveError = await savePaymentMode(supabase, booking.id, selected);
   if (saveError) return { handled: false, replied: false, error: saveError };
 
-  const amount = paymentFinalAmount(selected);
+  const amount = await paymentFinalAmount(supabase, booking, selected);
   let body = paymentModeSavedMessage(lang, { bookingRef, mode: selected, amount });
   let upiNotified = false;
 
@@ -374,7 +508,7 @@ export async function handlePaymentSelectionInbound(
         customerMobile: String(customer?.mobile ?? customerMobile),
         notificationType: "customer_payment_pending",
         whatsappBody: body,
-        smsBody: body,
+        sms: { kind: "payment", status: "pending", ref: bookingRef },
       });
       upiNotified = true;
     } else if (upi.error) {
@@ -389,8 +523,9 @@ export async function handlePaymentSelectionInbound(
     last_message_id: messageId,
     last_message_at: new Date().toISOString(),
     context: {
-      ...ctx,
+      ...clearActiveBookingNavContext(ctx),
       phase,
+      booking_id: booking.id,
       payment_mode: selected,
       final_amount: amount,
       payment_mode_selected_at: new Date().toISOString(),
@@ -451,7 +586,7 @@ export async function handlePaymentPendingInbound(
     normalizePaymentMode(ctx.payment_mode as string | undefined);
   const bookingRef = bookingRefFromId(loaded.booking.id);
 
-  if (!loaded.booking.otp_verified) {
+  if (!loaded.booking.otp_verified && !loaded.booking.visit_only_customer_confirmed_at) {
     return handleServiceCompletionInbound(
       supabase,
       conversation,
@@ -462,9 +597,13 @@ export async function handlePaymentPendingInbound(
     );
   }
 
-  if (mode) {
+  const modeWasExplicitlySelected =
+    Boolean(ctx.payment_mode_selected_at) &&
+    normalizePaymentMode(ctx.payment_mode as string | undefined) === mode;
+  if (mode && modeWasExplicitlySelected) {
     const amount =
-      Number(ctx.final_amount) || paymentFinalAmount(mode);
+      Number(ctx.final_amount) ||
+      (await paymentFinalAmount(supabase, loaded.booking, mode));
     const body =
       mode === "cash"
         ? cashPaymentPendingMessage(lang, bookingRef, amount)
@@ -478,12 +617,23 @@ export async function handlePaymentPendingInbound(
     return { handled: true, replied: send.ok };
   }
 
+  if (mode) {
+    return handlePaymentSelectionInbound(
+      supabase,
+      conversation,
+      customerMobile,
+      lang,
+      messageId,
+      text,
+    );
+  }
+
   return handlePaymentSelectionInbound(
     supabase,
     conversation,
     customerMobile,
     lang,
     messageId,
-    "",
+    text,
   );
 }

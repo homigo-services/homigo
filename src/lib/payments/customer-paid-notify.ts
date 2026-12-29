@@ -38,7 +38,7 @@ export async function notifyCustomerUpiPaymentSuccess(
         customerMobile: String(customer.mobile),
         notificationType: "customer_payment_success",
         whatsappBody: body,
-        smsBody: body,
+        sms: { kind: "payment_success", ref },
       });
     }
 

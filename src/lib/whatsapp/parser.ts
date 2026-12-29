@@ -1,3 +1,5 @@
+import { parseSharedLocation } from "./address-clarification";
+
 /** Parsed inbound WhatsApp message from Meta webhook payload. */
 export interface ParsedWhatsAppMessage {
   messageId: string;
@@ -5,6 +7,16 @@ export interface ParsedWhatsAppMessage {
   timestamp: string;
   type: string;
   textBody: string | null;
+  /** text is typed. button and list keep their own ids and are not treated as typed text. */
+  inputKind: "text" | "button" | "list";
+  choiceId: string | null;
+  /** One WhatsApp location pin. Not continuous live tracking. */
+  location: {
+    latitude: number;
+    longitude: number;
+    name: string | null;
+    address: string | null;
+  } | null;
 }
 
 export interface ParsedWhatsAppWebhook {
@@ -61,6 +73,27 @@ export function stripLeadingGreeting(text: string): string {
   return stripped || trimmed;
 }
 
+function interactiveReply(message: Record<string, unknown>): {
+  kind: "button" | "list";
+  id: string | null;
+  title: string | null;
+} | null {
+  const interactive = message.interactive;
+  if (!interactive || typeof interactive !== "object") return null;
+  const block = interactive as Record<string, unknown>;
+  const button = block.button_reply as Record<string, unknown> | undefined;
+  const list = block.list_reply as Record<string, unknown> | undefined;
+  const source = button ?? list;
+  if (!source) return null;
+  const id = typeof source.id === "string" ? source.id.trim() : "";
+  const title = typeof source.title === "string" ? source.title.trim() : "";
+  return {
+    kind: button ? "button" : "list",
+    id: id || null,
+    title: title || null,
+  };
+}
+
 export function parseWhatsAppWebhook(body: unknown): ParsedWhatsAppWebhook {
   const messages: ParsedWhatsAppMessage[] = [];
   const statuses: unknown[] = [];
@@ -95,16 +128,21 @@ export function parseWhatsAppWebhook(body: unknown): ParsedWhatsAppWebhook {
           const m = msg as Record<string, unknown>;
           const type = String(m.type ?? "unknown");
           const textObj = m.text as Record<string, unknown> | undefined;
+          const reply = type === "interactive" ? interactiveReply(m) : null;
+          const location = type === "location" ? parseSharedLocation(m.location) : null;
 
           messages.push({
             messageId: String(m.id ?? ""),
             from: String(m.from ?? ""),
             timestamp: String(m.timestamp ?? ""),
             type,
+            inputKind: reply?.kind ?? "text",
+            choiceId: reply?.id ?? null,
+            location,
             textBody:
               type === "text" && textObj?.body
                 ? String(textObj.body)
-                : null,
+                : (reply?.title ?? reply?.id ?? null),
           });
         }
       }

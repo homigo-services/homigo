@@ -8,6 +8,7 @@ import {
 } from "@/lib/auth/session-cookie";
 import { hashSessionToken } from "@/lib/auth/token-hash";
 import { evaluateSession } from "@/lib/auth/session-policy";
+import { isUiFixtureMode } from "@/lib/dev/ui-fixture";
 import { assertNonProductionSupabaseUrlSafe } from "@/lib/env/dev-safety";
 import { createSupabaseServiceClient } from "@/lib/supabase-server";
 
@@ -81,7 +82,37 @@ async function validateHashedSession(
   }
 }
 
-export async function middleware(request: NextRequest) {
+/** Meta, health, and token links stay outside the admin and worker session gate. */
+export function isPublicProxyPath(pathname: string): boolean {
+  if (pathname === "/api/whatsapp/webhook") return true;
+  if (pathname === "/api/health") return true;
+  if (pathname === "/api/payments/razorpay/webhook") return true;
+  if (pathname === "/api/sms/webhook/inbound") return true;
+  return pathname.startsWith("/api/workers/offers/");
+}
+
+export async function proxy(request: NextRequest) {
+  if (isUiFixtureMode()) {
+    const { pathname } = request.nextUrl;
+    if (pathname.startsWith("/api/") && request.method !== "GET" && request.method !== "HEAD") {
+      return NextResponse.json(
+        { ok: false, success: false, error: "fixture_read_only", message: "Fixture mode does not save data." },
+        { status: 403 },
+      );
+    }
+    if (pathname === "/admin/login") {
+      return NextResponse.redirect(new URL("/admin", request.url));
+    }
+    if (pathname === "/worker/login") {
+      return NextResponse.redirect(new URL("/worker/offers", request.url));
+    }
+    return NextResponse.next();
+  }
+
+  if (isPublicProxyPath(request.nextUrl.pathname)) {
+    return NextResponse.next();
+  }
+
   assertNonProductionSupabaseUrlSafe();
 
   let supabaseResponse = NextResponse.next({ request });
@@ -189,5 +220,5 @@ export async function middleware(request: NextRequest) {
 }
 
 export const config = {
-  matcher: ["/admin", "/admin/:path*", "/worker", "/worker/:path*"],
+  matcher: ["/admin", "/admin/:path*", "/worker", "/worker/:path*", "/api/:path*"],
 };

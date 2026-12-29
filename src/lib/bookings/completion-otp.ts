@@ -11,7 +11,9 @@ export type RequestCompletionOtpError =
   | "invalid_booking_state"
   | "already_verified"
   | "customer_not_found"
-  | "update_failed";
+  | "update_failed"
+  | "otp_not_delivered"
+  | "delivery_unconfirmed";
 
 export type VerifyCompletionOtpError =
   | "booking_not_found"

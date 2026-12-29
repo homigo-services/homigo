@@ -1,9 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { supabase } from "@/lib/supabase";
-import { updateWorkerServicesClient } from "@/lib/workers/client-api";
-import { fetchServiceCatalog } from "@/lib/workers/service-resolver";
+import { fetchAdminServiceCatalog, updateWorkerServicesClient } from "@/lib/workers/client-api";
 
 interface WorkerServicesEditorProps {
   workerId: string;
@@ -29,9 +27,9 @@ export function WorkerServicesEditor({
 
   useEffect(() => {
     setLoadingCatalog(true);
-    fetchServiceCatalog(supabase).then(({ data, error: catalogError }) => {
+    fetchAdminServiceCatalog().then(({ data, error: catalogError }) => {
       if (!catalogError && data.length > 0) {
-        setCatalog(data.map((s) => s.name));
+        setCatalog(data.map((service) => service.name));
       } else {
         setCatalog([]);
       }

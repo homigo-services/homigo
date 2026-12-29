@@ -1,6 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { getActiveRateCard } from "@/lib/bookings/rate-card";
-import { HOMIGO_SERVICE_BASE_PRICE } from "@/lib/whatsapp/homigo-services";
+import { calculateServiceSplit } from "@/lib/finance/calculate";
+import { loadActiveCommissionRule, loadFinanceSettings } from "@/lib/finance/settings";
 import { validateBookingDateAndSlot } from "@/lib/whatsapp/slots";
 import { expireDuePendingOffers, isOfferPastExpiry, resolveServiceId } from "./matching";
 import { findOfferByTokenHash } from "./offers";
@@ -168,6 +169,14 @@ async function buildAcceptRpcParams(
     return { params: null, error: "rate_card_missing" };
   }
 
+  const settings = await loadFinanceSettings(supabase);
+  const rule = await loadActiveCommissionRule(supabase, resolved.serviceId);
+  const preview = calculateServiceSplit({
+    billAmount: rate.amounts.final_amount,
+    commissionPercent: rule?.commission_percent ?? settings.default_commission_percent,
+    commissionRuleId: rule?.id ?? null,
+  });
+
   return {
     params: {
       p_offer_id: offer.id,
@@ -176,9 +185,9 @@ async function buildAcceptRpcParams(
       p_service_time_slot: sr.preferred_time_slot,
       p_base_amount: rate.amounts.base_amount,
       p_lead_charge: rate.amounts.lead_charge,
-      p_platform_commission: rate.amounts.platform_commission,
-      p_worker_earning: rate.amounts.worker_earning,
-      p_final_amount: HOMIGO_SERVICE_BASE_PRICE,
+      p_platform_commission: preview.commission_amount,
+      p_worker_earning: preview.worker_earning_amount,
+      p_final_amount: rate.amounts.final_amount,
     },
     error: null,
   };

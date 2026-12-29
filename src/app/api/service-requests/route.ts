@@ -9,8 +9,12 @@ import type { ServiceRequestCreateInput } from "@/lib/service-requests/queries";
 import {
   requireAdminApiAccess,
 } from "@/lib/workers/api-auth";
+import { fixtureServiceRequests, isUiFixtureMode } from "@/lib/dev/ui-fixture";
 
 export async function GET(request: Request) {
+  if (isUiFixtureMode()) {
+    return NextResponse.json({ success: true, service_requests: fixtureServiceRequests });
+  }
   const denied = await requireAdminApiAccess(request);
   if (denied) return denied;
 

@@ -7,12 +7,14 @@
 import {
   looksLikeAddressChangeIntent,
   looksLikeAddressNotYetProvided,
+  looksLikePincodeAlreadyProvided,
 } from "./address-change-intent";
 import {
   hasVisitAddressDetails,
   isConversationalLocationToken,
   isGibberishToken,
   isMeaninglessAddressInput,
+  isNonLocalityWord,
   isServiceLikeLocationToken,
   isSpecificArea,
   isSuspiciousAddressToken,
@@ -402,7 +404,19 @@ export function mergeCurrentLocation(input: {
     return empty;
   }
 
+  const savedPin = input.current.pincode?.trim() || "";
+  if (
+    looksLikePincodeAlreadyProvided(input.text) &&
+    savedPin &&
+    isHomigoServiceAreaPincode(savedPin)
+  ) {
+    return empty;
+  }
+
   let incomingArea = cleanArea(input.incoming.area);
+  if (incomingArea && isNonLocalityWord(incomingArea)) {
+    incomingArea = null;
+  }
   const incomingPin = input.incoming.pincode?.trim() || null;
   const incomingInvalid = input.incoming.invalidPincode?.trim() || null;
   const incomingFlat = cleanFlat(input.incoming.houseNumber);
@@ -432,7 +446,11 @@ export function mergeCurrentLocation(input: {
   );
 
   if (!hasIncoming) {
-    if (input.isCorrection) {
+    if (
+      input.isCorrection &&
+      !looksLikeNonBookingChatter(input.text) &&
+      !looksLikePincodeAlreadyProvided(input.text)
+    ) {
       return { ...empty, insufficient: true, askFor: "address_line" };
     }
     return empty;
@@ -494,18 +512,17 @@ export function mergeCurrentLocation(input: {
     if (!sameNorm(area, canonicalIncoming)) {
       area = canonicalIncoming;
       replaced.push("area");
-      if (!incomingPin && pincode) {
+    }
+    // A first area, or a restated area, must not delete a PIN that still
+    // belongs there. Clear only when this locality cannot use the saved PIN.
+    if (!incomingPin && pincode) {
+      const combo = validateAreaAndPincode({ area: canonicalIncoming, pincode });
+      const homigoAreaRejectsSavedPin =
+        isHomigoServiceAreaName(canonicalIncoming) && !isHomigoServiceAreaPincode(pincode);
+      if (combo.reason === "area_mismatch" || homigoAreaRejectsSavedPin) {
         pincode = null;
         cleared.push("pincode");
       }
-    } else if (
-      isHomigoServiceAreaName(canonicalIncoming) &&
-      !incomingPin &&
-      pincode &&
-      !isHomigoServiceAreaPincode(pincode)
-    ) {
-      pincode = null;
-      cleared.push("pincode");
     }
   }
 
@@ -595,6 +612,15 @@ export function mergeCurrentLocation(input: {
     } else {
       persist.pincode = null;
     }
+  } else if (
+    replaced.includes("area") &&
+    pincode &&
+    isHomigoServiceAreaPincode(pincode) &&
+    status !== "mismatch" &&
+    status !== "outside" &&
+    status !== "not_maharashtra"
+  ) {
+    persist.pincode = pincode;
   }
   if (replaced.includes("flat")) persist.flat_number = flat;
   if (replaced.includes("building")) persist.building_name = building;
@@ -618,7 +644,9 @@ export function mergeCurrentLocation(input: {
   else if (status === "invalid_pin") askFor = "pincode";
   else if (status === "incomplete" && !area) askFor = "area";
   else if (status === "incomplete" && !pincode) askFor = "pincode";
-  else if (status === "incomplete" && (!flat || !building)) askFor = "address_line";
+  else if ((status === "incomplete" || status === "valid") && (!flat || !building)) {
+    askFor = "address_line";
+  }
 
   return {
     current: next,

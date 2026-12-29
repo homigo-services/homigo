@@ -42,20 +42,20 @@ Reply with 1.`,
   const templates = {
     en: `Please choose your payment mode:
 
-1. Cash
-2. UPI
+1. Online
+2. Cash
 
 Reply with 1 or 2.`,
     mr: `कृपया payment mode निवडा:
 
-1. Cash
-2. UPI
+1. Online
+2. Cash
 
 1 किंवा 2 पाठवा.`,
     hi: `कृपया payment mode चुनें:
 
-1. Cash
-2. UPI
+1. Online
+2. Cash
 
 1 या 2 भेजें.`,
   };
@@ -70,9 +70,9 @@ export function invalidPaymentModeReply(lang: CustomerPreferredLanguage): string
         hi: "गलत choice. Cash के लिए 1 भेजें.",
       }
     : {
-        en: "Invalid choice. Please reply with 1 for Cash or 2 for UPI.",
-        mr: "चुकीची निवड. Cash साठी 1 किंवा UPI साठी 2 पाठवा.",
-        hi: "गलत choice. Cash के लिए 1 या UPI के लिए 2 भेजें.",
+        en: "Invalid choice. Please reply with 1 for Online or 2 for Cash.",
+        mr: "चुकीची निवड. Online साठी 1 किंवा Cash साठी 2 पाठवा.",
+        hi: "गलत choice. Online के लिए 1 या Cash के लिए 2 भेजें.",
       };
   return `${templates[lang]}\n\n${paymentModeMenu(lang)}`;
 }
@@ -142,8 +142,10 @@ const UPI_METHOD_RE =
 export function parsePaymentModeSelection(text: string): StoredPaymentMode | null {
   const t = text.trim().toLowerCase().replace(/[.)\]]+$/g, "");
   if (!t) return null;
-  if (t === "1" || t === "cash") return "cash";
-  if (!isCashOnlyPilotEnabled() && (t === "2" || t === "upi")) return "upi";
+  if (t === "cash") return "cash";
+  if (!isCashOnlyPilotEnabled() && (t === "1" || t === "upi" || t === "online")) return "upi";
+  if (t === "1") return "cash";
+  if (!isCashOnlyPilotEnabled() && t === "2") return "cash";
   if (PAYMENT_METHOD_QUESTION_RE.test(t)) return null;
   const cash = CASH_METHOD_RE.test(t);
   const upi = UPI_METHOD_RE.test(t);

@@ -7,7 +7,7 @@ import {
 
 export { bookingConfirmationMessage as workerAssignedMessage };
 
-/** @deprecated Use finalizeBookingAfterWorkerAccept from booking-confirmation.ts */
+/** Unused. Live booking confirmation goes through notifyCustomerChannel. */
 export async function sendWorkerAssignedNotification(input: {
   customerMobile: string;
   language: CustomerPreferredLanguage;

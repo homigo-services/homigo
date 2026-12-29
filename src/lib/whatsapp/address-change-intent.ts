@@ -28,6 +28,71 @@ export function looksLikeAddressMetaIntent(text: string): boolean {
   return looksLikeAddressNotYetProvided(text) || looksLikeAddressChangeIntent(text);
 }
 
+/** WhatsApp click-to-chat / profile icebreakers are not a locality. */
+const PROMOTIONAL_ICEBREAKER_RE =
+  /interested\s+in[\s\S]{0,60}?business|(?:learn(?:ing)?|jaanna|janun|jaanu|जाणून)[\s\S]{0,60}?(?:business|व्यवसाय)|(?:business|व्यवसाय)[\s\S]{0,40}?(?:baare|bare|baddal|बद्दल|बारे)|(?:aapke|tumchya|tumcha|तुमच्या|आपके|your)[\s\S]{0,40}?(?:business|व्यवसाय)/i;
+
+export function looksLikePromotionalIcebreaker(text: string): boolean {
+  const trimmed = text.trim();
+  if (!trimmed) return false;
+  return PROMOTIONAL_ICEBREAKER_RE.test(trimmed);
+}
+
+/**
+ * Customer is pointing at a PIN they already sent. A new 6-digit PIN, or a
+ * correction ("wrong pincode"), is not this claim.
+ */
+const PIN_ALREADY_PROVIDED_RE =
+  /((already|pehle|pahile|आधी|अगोदर)\s*.{0,24}\s*(sent|gave|given|shared|provided|diya|dila|दिला|दिया)\s*.{0,16}\s*(pin\s*code|pincode|pin|पिनकोड|पिन))|((pin\s*code|pincode|pin|पिनकोड|पिन)\s*.{0,20}\s*(already|varach|varch|वरच|dila\s+ahe|dila\s+aahe|de\s+diya(?:\s+hai)?|दिला(?:\s+आहे)?|दिया(?:\s+है)?))|(dila\s+ahe\s+(?:pin\s*code|pincode|pin))|((?:pin\s*code|pincode)\s+dila\s+ahe)|((?:pin\s*code|pincode|पिनकोड|पिन)\s+दिला(?:\s+आहे)?)|(maine\s+(?:pin\s*code|pincode)\s+de\s+diya)|(?:^|\s)(i\s+already\s+(?:sent|gave|shared|provided)\s+(?:the\s+)?(?:pin\s*code|pincode|pin|this|it))|(?:te|ti|to)\s+already\s+dila\s+aa?he|(?:pin\s*code|pincode|pin|पिनकोड|पिन)\s+varach\s+dila|already\s+shared\s+(?:this|it)|^(?:dila\s+aa?he|de\s+diya(?:\s+hai)?|pin\s+already\s+sent|already\s+sent(?:\s+the\s+pin)?)$/i;
+
+const NAMED_SERVICE_RE =
+  /\b(ac\s*technician|electrician|plumber|carpenter|motor\s*technician|\bac\b|एसी|इलेक्ट्रीशियन|प्लंबर|सुतार|मोटर)\b/i;
+
+/** "Nahi, dusra service pahije" — a different service, without naming which one. */
+const UNSPECIFIED_SERVICE_CHANGE_RE =
+  /(dusra|dusri|dusrya|doosra|doosri|another|different|vegla|vegli|दुसर[ाीे]|दूसर[ाी]).{0,20}(service|seva|सेवा)|(service|seva|सेवा).{0,16}(badla|change|dusra|another|different)/i;
+
+/**
+ * "When will it arrive / I was asking when" is a status question.
+ * It is not an area, even when the words are long enough to look like one.
+ */
+const ARRIVAL_OR_STATUS_QUESTION_RE =
+  /\b(kadhi|kab|when)\b[\s\S]{0,40}\b(milel|milal|milega|milta|yeil|yeto|yetil|aayega|aayegi|aavega|hoga|honar)\b|\b(vicharl[aeo]|puchl[aeo]|asked)\b|\b(worker|booking|technician)\b[\s\S]{0,24}\b(kadhi|kab|kiti|status|kuthe|kahan|kab tak)\b|\b(worker|technician)\b[\s\S]{0,32}\b(late|delay|ajun|not arrived|ala nahi|आला नाही)\b|\b(ajun ala nahi|late aahe|worker late|कामगार आला नाही|कर्मचारी नहीं आया)\b/i;
+
+export function looksLikeArrivalOrStatusQuestion(text: string): boolean {
+  const trimmed = text.trim();
+  if (!trimmed || /\d{6}/.test(trimmed)) return false;
+  return ARRIVAL_OR_STATUS_QUESTION_RE.test(trimmed);
+}
+
+const PROBLEM_RE =
+  /\b(leak(?:ing|age)?|drip|tap|pipe|bathroom|toilet|problem|samasya|short|circuit|blocked|jammed|not working|kharab|repair|band)\b|\b(chalu|chalat|start)\b[\s\S]{0,16}\b(nahi|nahin|nahiye|not)\b|\b(nahi|nahin)\b[\s\S]{0,16}\b(chalu|chalat|suru|work)\b|गळ|नळ|टपक|समस्या|बाथरूम/i;
+/** A problem sentence is not an address. A bare service request is not a problem sentence. */
+export function looksLikeProblemDescription(text: string): boolean {
+  const trimmed = text.trim();
+  if (!trimmed || /\d{6}/.test(trimmed)) return false;
+  if (/\b(flat|house|building|society|pincode|pin)\b/i.test(trimmed) && /\d/.test(trimmed)) {
+    return false;
+  }
+  if (PROBLEM_RE.test(trimmed)) return true;
+  return false;
+}
+
+export function looksLikeUnspecifiedServiceChange(text: string): boolean {
+  const trimmed = text.trim();
+  if (!trimmed || NAMED_SERVICE_RE.test(trimmed)) return false;
+  return UNSPECIFIED_SERVICE_CHANGE_RE.test(trimmed);
+}
+
+export function looksLikePincodeAlreadyProvided(text: string): boolean {
+  const trimmed = text.trim();
+  if (!trimmed || /\d{6}/.test(trimmed)) return false;
+  if (/\b(wrong|incorrect|galat|badla|change|update|चुकी|गलत|बदला)\b/i.test(trimmed)) {
+    return false;
+  }
+  return PIN_ALREADY_PROVIDED_RE.test(trimmed);
+}
+
 /**
  * Strip address-change / not-yet phrasing so leftover tokens can still be
  * a real locality (e.g. "change my address to Palghar").

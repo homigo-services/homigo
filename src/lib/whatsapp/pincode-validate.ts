@@ -18,7 +18,11 @@
  * Trivial sequences (111111, 123456, 654321) are rejected as invalid_format.
  */
 
-import palgharServiceAreaFile from "../../../data/palghar-service-pincodes.json" with { type: "json" };
+import { findApprovedArea, isPendingAreaName } from "@/lib/locations/catalog";
+import { workerEligibleForBookingArea } from "@/lib/locations/matching";
+import palgharServiceAreaFile from "../../../data/palghar-service-pincodes.json" with {
+  type: "json",
+};
 import { isValidIndianPincode } from "./slots";
 
 export type MaharashtraPincodeReason =
@@ -147,21 +151,60 @@ const PALGHAR_AREA_ALIASES = new Set([
 ]);
 
 function compactAreaKey(value: string): string {
-  return value.trim().toLowerCase().replace(/[\s.'-]/g, "");
+  return value
+    .trim()
+    .toLowerCase()
+    .replace(/[\s.'-]/g, "");
 }
 
 /** Canonical Palghar city name, or null when the token is not a Palghar alias. */
-export function normalizePalgharArea(value: string | null | undefined): string | null {
+export function normalizePalgharArea(
+  value: string | null | undefined,
+): string | null {
   const raw = String(value ?? "").trim();
   if (!raw) return null;
-  if (PALGHAR_AREA_ALIASES.has(compactAreaKey(raw)) || PALGHAR_AREA_ALIASES.has(raw)) {
+  if (
+    PALGHAR_AREA_ALIASES.has(compactAreaKey(raw)) ||
+    PALGHAR_AREA_ALIASES.has(raw)
+  ) {
     return getHomigoServiceAreaCity();
   }
   return null;
 }
 
-export function isHomigoServiceAreaName(value: string | null | undefined): boolean {
+export function isHomigoServiceAreaName(
+  value: string | null | undefined,
+): boolean {
   return Boolean(normalizePalgharArea(value));
+}
+
+const OUTSIDE_HOMIGO_LOCALITY = new Set([
+  "vasai",
+  "virar",
+  "nallasopara",
+  "nalasopara",
+  "boisar",
+  "dahanu",
+  "jawhar",
+  "mokhada",
+  "vikramgad",
+  "talasari",
+  "wada",
+  "panvel",
+  "mumbai",
+  "navimumbai",
+  "thane",
+  "pune",
+  "kharghar",
+  "nerul",
+  "vashi",
+]);
+
+/** A named town outside Palghar city. A Palghar locality such as Tembhode is not in this set. */
+export function isOutsideHomigoLocality(
+  value: string | null | undefined,
+): boolean {
+  return OUTSIDE_HOMIGO_LOCALITY.has(compactAreaKey(String(value ?? "")));
 }
 
 /** True only when the complete PIN6 is a configured Palghar-city service PIN. */
@@ -173,34 +216,17 @@ export function isHomigoServiceAreaPincode(
   return palgharPinSet().has(pin);
 }
 
-function locationKey(value: string | null | undefined): string {
-  return String(value ?? "")
-    .trim()
-    .toLowerCase()
-    .replace(/\s+/g, " ");
-}
-
 /**
- * Worker must serve the customer's configured service area.
- * Palghar-city customers only match Palghar-city PIN/area workers.
- * Other locations match exact PIN or same area only — never another city.
+ * Worker assignment requires the same PIN. Area must match exactly, unless
+ * the worker is registered to the PIN city and the customer area is an
+ * approved locality of that city. PIN alone is never enough. Pending areas
+ * never match.
  */
 export function workerMatchesCustomerServiceArea(
-  worker: { area?: string | null; pincode?: string | null },
+  worker: { id?: string; area?: string | null; pincode?: string | null },
   customer: { area: string; pincode: string },
 ): boolean {
-  const workerPin = String(worker.pincode ?? "").trim();
-  const workerArea = locationKey(worker.area);
-  const customerPin = String(customer.pincode ?? "").trim();
-  const customerArea = locationKey(customer.area);
-
-  if (isHomigoServiceAreaPincode(customerPin)) {
-    if (isHomigoServiceAreaPincode(workerPin)) return true;
-    return workerArea.length > 0 && workerArea === locationKey(getHomigoServiceAreaCity());
-  }
-
-  if (workerPin && customerPin && workerPin === customerPin) return true;
-  return Boolean(workerArea && customerArea && workerArea === customerArea);
+  return workerEligibleForBookingArea(worker, customer);
 }
 
 /**
@@ -363,6 +389,26 @@ export function validateAreaAndPincode(input: {
   const area = String(input.area ?? "").trim();
   if (!area) {
     return { ...pin, areaMatched: true };
+  }
+
+  if (
+    isHomigoServiceAreaPincode(pin.normalizedPincode) &&
+    !isHomigoServiceAreaName(area)
+  ) {
+    const pinValue = pin.normalizedPincode ?? "";
+    const allowedLocality =
+      !isOutsideHomigoLocality(area) &&
+      (Boolean(findApprovedArea(pinValue, area)) ||
+        isPendingAreaName(pinValue, area) ||
+        area.trim().length >= 2);
+    if (!allowedLocality) {
+      return {
+        ...pin,
+        valid: false,
+        areaMatched: false,
+        reason: "area_mismatch",
+      };
+    }
   }
 
   const directory = lookupPincodeDirectory(pin.normalizedPincode ?? "");

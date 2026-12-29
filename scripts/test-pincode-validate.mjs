@@ -204,6 +204,15 @@ async function run() {
     if (combo.reason === "area_mismatch") return { persistPin: false, persistArea: false };
     return { persistPin: Boolean(extracted.pincode), persistArea: Boolean(extracted.area) };
   };
+  log(
+    "3z. Vasai + Palghar PIN 401404 is an area mismatch",
+    validateAreaAndPincode({ area: "Vasai", pincode: "401404" }).reason === "area_mismatch",
+  );
+  log(
+    "3z2. Palghar alias + 401404 still matches",
+    validateAreaAndPincode({ area: "पालघर", pincode: "401404" }).areaMatched === true &&
+      validateAreaAndPincode({ area: "पालघर", pincode: "401404" }).reason !== "area_mismatch",
+  );
   log("11. Palghar 401404 would persist", persistRule({ area: "Palghar", pincode: "401404" }).persistPin === true);
   log("11b. Panvel 410221 would not persist as serviceable", persistRule({ area: "Panvel", pincode: "410221" }).persistPin === false);
   log("11c. 410501 would not persist as Palghar district", persistRule({ area: "Palghar", pincode: "410501" }).persistPin === false);

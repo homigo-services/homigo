@@ -1,29 +1,20 @@
 import { PageContainer } from "@/components/ui/PageContainer";
 import { SectionHeading } from "@/components/ui/SectionHeading";
+import { HOMIGO_BOOKING_SERVICE_NAMES } from "@/lib/whatsapp/homigo-services";
+
+const SERVICE_COPY: Record<(typeof HOMIGO_BOOKING_SERVICE_NAMES)[number], { icon: string; desc: string }> = {
+  "AC Technician": { icon: "❄", desc: "AC service and repair" },
+  Electrician: { icon: "⚡", desc: "Fan, light, wiring and electrical repairs" },
+  Plumber: { icon: "🔧", desc: "Pipe leakage, taps and plumbing repairs" },
+  Carpenter: { icon: "🪚", desc: "Furniture repair and wood work" },
+  "Motor Technician": { icon: "⚙", desc: "Motor service and repair" },
+};
 
 export default function Home() {
-  const services = [
-    {
-      title: "Electrician",
-      icon: "⚡",
-      desc: "Fan, light, wiring and electrical repairs",
-    },
-    {
-      title: "Plumber",
-      icon: "🔧",
-      desc: "Pipe leakage, taps and plumbing solutions",
-    },
-    {
-      title: "Water Purifier",
-      icon: "💧",
-      desc: "RO service and purifier maintenance",
-    },
-    {
-      title: "Carpenter",
-      icon: "🪚",
-      desc: "Furniture repair and wood work",
-    },
-  ];
+  const services = HOMIGO_BOOKING_SERVICE_NAMES.map((title) => ({
+    title,
+    ...SERVICE_COPY[title],
+  }));
 
   const benefits = [
     {
@@ -65,15 +56,9 @@ export default function Home() {
             Book verified professionals instantly through WhatsApp
           </p>
 
-          <a
-            href="#"
-            className="group mt-5 inline-flex min-h-11 items-center justify-center gap-2 rounded-full bg-homigo-accent px-6 py-3 text-sm font-bold text-white shadow-lg shadow-homigo-accent/25 transition-all duration-300 hover:-translate-y-0.5 hover:bg-[#16a34a] hover:shadow-xl hover:shadow-homigo-accent/30 sm:mt-6 sm:px-8 sm:py-3.5 sm:text-base md:mt-8 md:px-10 md:py-4 md:text-lg"
-          >
-            WhatsApp Booking
-            <span className="transition-transform duration-300 group-hover:translate-x-1">
-              →
-            </span>
-          </a>
+          <p className="mt-5 text-sm font-semibold text-white sm:mt-6 sm:text-base">
+            Booking starts in WhatsApp. This page does not create a booking.
+          </p>
         </PageContainer>
       </section>
 
@@ -83,7 +68,7 @@ export default function Home() {
         <PageContainer>
           <SectionHeading title="Our Services" />
 
-          <div className="mt-6 grid grid-cols-1 gap-4 sm:mt-8 sm:grid-cols-2 sm:gap-5 md:gap-6 lg:mt-10 lg:grid-cols-4">
+          <div className="mt-6 grid grid-cols-1 gap-4 sm:mt-8 sm:grid-cols-2 sm:gap-5 md:gap-6 lg:mt-10 lg:grid-cols-3">
             {services.map((service) => (
               <div
                 key={service.title}
@@ -149,12 +134,9 @@ export default function Home() {
             Homigo is ready to help.
           </p>
 
-          <button
-            type="button"
-            className="mt-6 inline-flex min-h-11 items-center justify-center rounded-full bg-white px-8 py-3 text-sm font-bold text-homigo-secondary shadow-lg shadow-black/10 transition-all duration-300 hover:-translate-y-0.5 hover:bg-slate-50 hover:shadow-xl sm:mt-8 sm:px-10 sm:py-4 sm:text-base"
-          >
-            Book Now
-          </button>
+          <p className="mt-6 text-sm font-semibold text-white sm:mt-8 sm:text-base">
+            Palghar pilot. PIN 401404. Cash is the current payment fallback.
+          </p>
         </PageContainer>
       </section>
 

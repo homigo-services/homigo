@@ -66,7 +66,7 @@ async function notifyPaymentOutcome(
     customerMobile: String(customer.mobile),
     notificationType: type,
     whatsappBody: body,
-    smsBody: body,
+    sms: { kind: "payment", status: input.outcome, ref: bookingRef },
   });
 }
 
@@ -184,7 +184,7 @@ export async function notifyCustomerBookingCancelled(
     customerMobile: String(customer.mobile),
     notificationType: "customer_booking_cancelled",
     whatsappBody: body,
-    smsBody: body,
+    sms: { kind: "booking_cancelled", ref: bookingRef },
   });
 }
 

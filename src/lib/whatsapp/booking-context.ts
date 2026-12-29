@@ -71,6 +71,10 @@ export function mergeCustomerWithContext(
         : undefined) ??
       customer.building_name ??
       (typeof ctx?.pending_building_name === "string" ? ctx.pending_building_name : undefined),
+    city:
+      (typeof ctx?.booking_city === "string" && ctx.booking_city.trim()
+        ? ctx.booking_city
+        : undefined) ?? customer.city,
   };
 }
 
@@ -86,6 +90,7 @@ export function locationInputFromCustomer(
     landmark: merged.landmark,
     flatNumber: merged.flat_number,
     buildingName: merged.building_name,
+    city: merged.city,
   };
 }
 

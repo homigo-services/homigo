@@ -1,5 +1,116 @@
-import type { GoogleFormWorkerPayload, ImportWorkerInput } from "./types";
 import { dedupeServices, normalizeMediaUrl } from "./helpers";
+import { normalizeIndianMobile } from "./mobile-normalize";
+import type { GoogleFormWorkerPayload, ImportWorkerInput } from "./types";
+
+function scalarText(value: unknown): string | null {
+  if (typeof value === "number" && Number.isFinite(value)) {
+    return String(value);
+  }
+  if (typeof value === "string" && value.trim()) {
+    return value.trim();
+  }
+  return null;
+}
+
+function valueIsPresent(value: string | string[] | undefined): boolean {
+  if (Array.isArray(value)) {
+    return value.some((entry) => String(entry).trim() !== "");
+  }
+  return scalarText(value) !== null;
+}
+
+const GOOGLE_FORM_FIELD_ALIASES: Record<string, string> = {
+  "full name": "Full Name",
+  full_name: "Full Name",
+  name: "Full Name",
+  "y b": "Full Name",
+  "mobile number": "Mobile Number",
+  mobile_number: "Mobile Number",
+  mobile: "Mobile Number",
+  "alternate mobile": "Alternate mobile",
+  alternatr_mobile: "Alternate mobile",
+  gender: "Gender",
+  qualification: "Qualification",
+  "service type": "Service Type",
+  services: "Service Type",
+  "experience years": "Experience Years",
+  experience_years: "Experience Years",
+  experience: "Experience Years",
+  area: "Area",
+  pincode: "Pincode",
+  "preferred timing": "Preferred Timing",
+  preferred_timing: "Preferred Timing",
+  "full address": "Full Address",
+  "address line": "Full Address",
+  address_line: "Full Address",
+  address: "Full Address",
+  "aadhaar upload": "Aadhaar Upload",
+  "aadhaar upload url": "Aadhaar Upload",
+  "aadhaar url": "Aadhaar Upload",
+  "aadhar url": "Aadhaar Upload",
+  "address proof upload": "Address Proof Upload",
+  "address proof upload url": "Address Proof Upload",
+  "address proof url": "Address Proof Upload",
+  "photo upload": "Photo Upload",
+  "photo upload url": "Photo Upload",
+  "photo url": "Photo Upload",
+  photo: "Photo Upload",
+  "police verification upload": "Police Verification Upload",
+  "police verification upload url": "Police Verification Upload",
+  "police verification url": "Police Verification Upload",
+  "certificate document upload": "Certificate Document Upload",
+  "certificate document upload url": "Certificate Document Upload",
+  "certificate upload url": "Certificate Document Upload",
+  "certificate url": "Certificate Document Upload",
+};
+
+/** Trim whitespace/newlines and map known Google Form titles to canonical keys. */
+export function canonicalGoogleFormFieldKey(rawKey: string): string {
+  const trimmed = rawKey.trim();
+  if (!trimmed) return "";
+  return GOOGLE_FORM_FIELD_ALIASES[trimmed.toLowerCase()] ?? trimmed;
+}
+
+const GOOGLE_FORM_SERVICE_ALIASES: Record<string, string> = {
+  "ac installation/ repair": "AC Technician",
+  "ac installation/repair": "AC Technician",
+  "ac installation / repair": "AC Technician",
+  "geyser service & repair": "Geyser Service & Repair",
+  "geyser service and repair": "Geyser Service & Repair",
+};
+
+export function canonicalGoogleFormServiceName(name: string): string {
+  const compact = name.trim().toLowerCase().replace(/\s+/g, " ");
+  return GOOGLE_FORM_SERVICE_ALIASES[compact] ?? name.trim();
+}
+
+/**
+ * Google Form titles can arrive with trailing spaces, newlines, or different
+ * capitalization. Match on the canonical key, and keep an already-canonical
+ * key when both exist.
+ */
+export function normalizeGoogleFormPayload(
+  payload: GoogleFormWorkerPayload,
+): GoogleFormWorkerPayload {
+  const normalized: GoogleFormWorkerPayload = {};
+  for (const [rawKey, value] of Object.entries(payload)) {
+    const key = canonicalGoogleFormFieldKey(rawKey);
+    if (!key) continue;
+    const existing = normalized[key];
+    if (existing === undefined) {
+      normalized[key] = value;
+      continue;
+    }
+    if (rawKey === key && valueIsPresent(value)) {
+      normalized[key] = value;
+      continue;
+    }
+    if (!valueIsPresent(existing) && valueIsPresent(value)) {
+      normalized[key] = value;
+    }
+  }
+  return normalized;
+}
 
 function pick(payload: GoogleFormWorkerPayload, ...keys: string[]): string | null {
   for (const key of keys) {
@@ -10,7 +121,8 @@ function pick(payload: GoogleFormWorkerPayload, ...keys: string[]): string | nul
         .filter(Boolean)
         .join(", ");
     }
-    if (typeof val === "string" && val.trim()) return val.trim();
+    const text = scalarText(val);
+    if (text) return text;
   }
   return null;
 }
@@ -23,8 +135,9 @@ function pickUrl(payload: GoogleFormWorkerPayload, ...keys: string[]): string | 
 export function googleFormPayloadToImportInput(
   payload: GoogleFormWorkerPayload,
 ): ImportWorkerInput {
+  const fields = normalizeGoogleFormPayload(payload);
   const experienceRaw = pick(
-    payload,
+    fields,
     "Experience Years",
     "experience_years",
     "Experience",
@@ -34,75 +147,83 @@ export function googleFormPayloadToImportInput(
     : 0;
 
   return {
-    fullName: pick(payload, "Full Name", "Full name", "full_name", "Name") ?? "",
-    mobile:
+    // "y b" is the older Google Form title for the worker name only.
+    fullName:
+      pick(fields, "Full Name", "Full name", "full_name", "Name", "y b") ?? "",
+    mobile: normalizeIndianMobile(
       pick(
-        payload,
+        fields,
         "Mobile Number",
         "Mobile number",
         "mobile_number",
         "Mobile",
       ) ?? "",
-    alternateMobile:
-      pick(
-        payload,
-        "Alternate Mobile",
-        "Alternate mobile",
-        "alternatr_mobile",
-      ) ?? undefined,
-    gender: pick(payload, "Gender", "gender") ?? "",
+    ),
+    alternateMobile: (() => {
+      const raw =
+        pick(
+          fields,
+          "Alternate Mobile",
+          "Alternate mobile",
+          "alternatr_mobile",
+        ) ?? "";
+      const normalized = normalizeIndianMobile(raw);
+      return normalized || undefined;
+    })(),
+    gender: pick(fields, "Gender", "gender") ?? "",
     qualifications: parseMultiSelectInput(
-      payload.Qualification ?? payload.qualification,
+      fields.Qualification ?? fields.qualification,
     ),
     preferredTimings: parseMultiSelectInput(
-      payload["Preferred Timing"] ??
-        payload["Preferred timing"] ??
-        payload.preferred_timing,
+      fields["Preferred Timing"] ??
+        fields["Preferred timing"] ??
+        fields.preferred_timing,
     ),
     services: dedupeServices(
       parseMultiSelectInput(
-        payload["Service Type"] ?? payload.Services ?? payload.services,
-      ),
+        fields["Service Type"] ?? fields.Services ?? fields.services,
+      ).map(canonicalGoogleFormServiceName),
     ),
     experienceYears: Number.isFinite(experienceYears) ? experienceYears : 0,
-    area: pick(payload, "Area", "area") ?? "",
-    pincode: pick(payload, "Pincode", "pincode") ?? "",
+    area: pick(fields, "Area", "area") ?? "",
+    pincode: pick(fields, "Pincode", "pincode") ?? "",
     address:
       pick(
-        payload,
+        fields,
         "Full Address",
         "Address line",
         "address_line",
         "Address",
       ) ?? "",
     aadhaarUrl: pickUrl(
-      payload,
+      fields,
       "Aadhaar Upload",
       "Aadhaar Upload URL",
       "Aadhaar URL",
       "Aadhar URL",
     ),
     addressProofUrl: pickUrl(
-      payload,
+      fields,
       "Address Proof Upload",
+      "Address proof upload",
       "Address Proof Upload URL",
       "Address Proof URL",
     ),
     photoUrl: pickUrl(
-      payload,
+      fields,
       "Photo Upload",
       "Photo Upload URL",
       "Photo URL",
       "Photo",
     ),
     policeVerificationUrl: pickUrl(
-      payload,
+      fields,
       "Police Verification Upload",
       "Police Verification Upload URL",
       "Police Verification URL",
     ),
     certificateUrl: pickUrl(
-      payload,
+      fields,
       "Certificate Document Upload",
       "Certificate Document Upload URL",
       "Certificate Upload URL",
@@ -126,8 +247,10 @@ export function buildWorkerInsertFields(
   return {
     worker_code: generateWorkerCode(input.mobile.trim()),
     "Full name": input.fullName.trim(),
-    mobile_number: input.mobile.trim(),
-    alternatr_mobile: input.alternateMobile?.trim() || null,
+    mobile_number: normalizeIndianMobile(input.mobile),
+    alternatr_mobile: input.alternateMobile
+      ? normalizeIndianMobile(input.alternateMobile) || null
+      : null,
     gender: input.gender.trim(),
     qualification: joinMultiSelectValues(input.qualifications),
     preferred_timing: joinMultiSelectValues(input.preferredTimings),

@@ -17,6 +17,12 @@ export const TIME_SLOTS: TimeSlotOption[] = [
   { index: 6, value: "18:00-19:00", startHour: 18, endHour: 19 },
 ];
 
+/** Palghar pilot working window, taken from the published slot list. */
+export const SERVICE_OPEN_HOUR = 8;
+export const SERVICE_CLOSE_HOUR = 19;
+/** Used when the selected service has no stored duration. */
+export const DEFAULT_SERVICE_DURATION_MINUTES = 30;
+
 function partsInTimezone(date: Date, timeZone: string) {
   const formatter = new Intl.DateTimeFormat("en-CA", {
     timeZone,
@@ -93,10 +99,11 @@ export interface BookingDateOption {
   label: string;
 }
 
-/** Primary date menu: 1 = today, 2 = tomorrow, 3 = custom DD-MM-YYYY. */
+/** Primary date menu. Today is omitted when no valid slot remains. */
 export function bookingDateOptions(
   now = new Date(),
   lang: "en" | "mr" | "hi" = "en",
+  durationMinutes = DEFAULT_SERVICE_DURATION_MINUTES,
 ): BookingDateOption[] {
   const labels = {
     en: {
@@ -116,49 +123,73 @@ export function bookingDateOptions(
     },
   };
   const l = labels[lang];
-  return [
-    {
-      index: 1,
-      iso: todayIso(now),
-      label: `${l.today} (${formatIsoAsDdMmYyyy(todayIso(now))})`,
-    },
-    {
-      index: 2,
-      iso: tomorrowIso(now),
-      label: `${l.tomorrow} (${formatIsoAsDdMmYyyy(tomorrowIso(now))})`,
-    },
-    { index: 3, iso: "", label: l.custom },
-  ];
+  const options: BookingDateOption[] = [];
+  let index = 1;
+  const today = todayIso(now);
+  if (hasAvailableSlotsForDate(today, now, durationMinutes)) {
+    options.push({
+      index,
+      iso: today,
+      label: `${l.today} (${formatIsoAsDdMmYyyy(today)})`,
+    });
+    index += 1;
+  }
+  const tomorrow = tomorrowIso(now);
+  options.push({
+    index,
+    iso: tomorrow,
+    label: `${l.tomorrow} (${formatIsoAsDdMmYyyy(tomorrow)})`,
+  });
+  index += 1;
+  options.push({ index, iso: "", label: l.custom });
+  return options;
 }
 
-/** True when customer chose menu option 3 (custom date entry). */
-function stripMenuToken(text: string): string {
+const CIRCLED_DIGITS: Record<string, string> = {
+  "⓪": "0",
+  "①": "1",
+  "②": "2",
+  "③": "3",
+  "④": "4",
+  "⑤": "5",
+  "⑥": "6",
+  "⑦": "7",
+  "⑧": "8",
+  "⑨": "9",
+};
+
+/** Turn keycap and circled digits into ASCII digits. The rest of the text stays. */
+export function normalizeMenuToken(text: string): string {
   return text
     .trim()
+    .normalize("NFKC")
+    .replace(/([0-9])\uFE0F?\u20E3/g, "$1")
+    .replace(/[⓪①②③④⑤⑥⑦⑧⑨]/g, (ch) => CIRCLED_DIGITS[ch] ?? ch)
+    .trim();
+}
+
+/** True when customer chose the custom-date row on the current date menu. */
+function stripMenuToken(text: string): string {
+  return normalizeMenuToken(text)
     .replace(/^(option|choice)\s+/i, "")
     .replace(/[.)\]]+$/g, "")
     .trim();
 }
 
-export function isCustomDateMenuChoice(text: string): boolean {
-  return stripMenuToken(text) === "3";
+export function isCustomDateMenuChoice(text: string, now = new Date()): boolean {
+  const custom = bookingDateOptions(now).find((option) => !option.iso);
+  return stripMenuToken(text) === String(custom?.index ?? "");
 }
 
 /** Parse date menu selection or DD-MM-YYYY within the booking window. */
 export function parseBookingDateSelection(text: string, now = new Date()): string | null {
   const trimmed = stripMenuToken(text);
-
-  if (/^[12]$/.test(trimmed)) {
-    const n = Number.parseInt(trimmed, 10);
-    if (n === 1) {
-      const iso = todayIso(now);
-      return isWithinBookingWindow(iso, now) ? iso : null;
-    }
-    if (n === 2) {
-      const iso = tomorrowIso(now);
-      return isWithinBookingWindow(iso, now) ? iso : null;
-    }
-    return null;
+  const menuChoice = bookingDateOptions(now).find(
+    (option) => String(option.index) === trimmed,
+  );
+  if (menuChoice) {
+    if (!menuChoice.iso) return null;
+    return isWithinBookingWindow(menuChoice.iso, now) ? menuChoice.iso : null;
   }
 
   let iso: string | null = null;
@@ -203,9 +234,7 @@ export function parseCustomerDateInput(
   }
 
   if (/^\d{1,2}$/.test(trimmed)) {
-    const n = Number.parseInt(trimmed, 10);
-    if (n === 1) return todayIso(now);
-    if (n === 2) return tomorrowIso(now);
+    return parseBookingDateSelection(trimmed, now);
   }
 
   return null;
@@ -213,9 +242,30 @@ export function parseCustomerDateInput(
 
 export function parseSlotSelection(text: string): TimeSlotOption | null {
   const cleaned = stripMenuToken(text);
-  if (!/^[1-6]$/.test(cleaned)) return null;
-  const n = Number.parseInt(cleaned, 10);
-  return TIME_SLOTS.find((s) => s.index === n) ?? null;
+  if (/^[1-6]$/.test(cleaned)) {
+    const n = Number.parseInt(cleaned, 10);
+    return TIME_SLOTS.find((s) => s.index === n) ?? null;
+  }
+  const normalized = cleaned.replace(/–/g, "-").replace(/\s+/g, " ").trim();
+  const byValue = findSlotByValue(normalized);
+  if (byValue) return byValue;
+  const lowered = normalized.toLowerCase();
+  for (const slot of TIME_SLOTS) {
+    for (const lang of ["en", "mr", "hi"] as const) {
+      if (formatSlotDisplayLabel(slot, lang).toLowerCase() === lowered) return slot;
+    }
+  }
+  const range = lowered.match(/(\d{1,2})\s*(?:ते|to|से|-)\s*(\d{1,2})/);
+  if (!range) return null;
+  const start = Number.parseInt(range[1] ?? "", 10);
+  const end = Number.parseInt(range[2] ?? "", 10);
+  if (!Number.isFinite(start) || !Number.isFinite(end)) return null;
+  const startHour = start < 8 ? start + 12 : start;
+  const endHour = end <= 7 ? end + 12 : end;
+  return (
+    TIME_SLOTS.find((slot) => slot.startHour === startHour && slot.endHour === endHour) ??
+    null
+  );
 }
 
 /** Strict Indian pincode: exactly 6 digits, first digit 1-9. */
@@ -245,27 +295,52 @@ export function findSlotByValue(value: string): TimeSlotOption | null {
   return TIME_SLOTS.find((s) => s.value === normalized) ?? null;
 }
 
-/** True when the slot has not yet started on the given date (today only). Future dates: all slots. */
+function durationHours(durationMinutes: number): number {
+  const minutes =
+    Number.isFinite(durationMinutes) && durationMinutes > 0
+      ? durationMinutes
+      : DEFAULT_SERVICE_DURATION_MINUTES;
+  return minutes / 60;
+}
+
+/**
+ * A slot is bookable when it has not started, the service fits inside the slot,
+ * and the full duration still fits before closing time.
+ */
 export function isSlotAvailableForDate(
   slot: TimeSlotOption,
   isoDate: string,
   now = new Date(),
+  durationMinutes = DEFAULT_SERVICE_DURATION_MINUTES,
 ): boolean {
   const today = todayIso(now);
-  if (isoDate > today) return true;
   if (isoDate < today) return false;
-  return getCurrentDecimalHour(now) < slot.startHour;
+  const needed = durationHours(durationMinutes);
+  if (slot.endHour - slot.startHour + 1e-9 < needed) return false;
+  if (slot.endHour > SERVICE_CLOSE_HOUR || slot.startHour < SERVICE_OPEN_HOUR) return false;
+  if (isoDate > today) return SERVICE_CLOSE_HOUR - slot.startHour + 1e-9 >= needed;
+  const current = getCurrentDecimalHour(now);
+  if (current >= slot.startHour) return false;
+  if (current >= SERVICE_CLOSE_HOUR) return false;
+  return SERVICE_CLOSE_HOUR - Math.max(current, slot.startHour) + 1e-9 >= needed;
 }
 
 export function getAvailableSlotsForDate(
   isoDate: string,
   now = new Date(),
+  durationMinutes = DEFAULT_SERVICE_DURATION_MINUTES,
 ): TimeSlotOption[] {
-  return TIME_SLOTS.filter((s) => isSlotAvailableForDate(s, isoDate, now));
+  return TIME_SLOTS.filter((s) =>
+    isSlotAvailableForDate(s, isoDate, now, durationMinutes),
+  );
 }
 
-export function hasAvailableSlotsForDate(isoDate: string, now = new Date()): boolean {
-  return getAvailableSlotsForDate(isoDate, now).length > 0;
+export function hasAvailableSlotsForDate(
+  isoDate: string,
+  now = new Date(),
+  durationMinutes = DEFAULT_SERVICE_DURATION_MINUTES,
+): boolean {
+  return getAvailableSlotsForDate(isoDate, now, durationMinutes).length > 0;
 }
 
 export type BookingDateTimeValidationReason =
@@ -296,13 +371,15 @@ export function validateBookingDateAndSlot(input: {
   selectedDate?: string | null;
   selectedSlot?: string | null;
   now?: Date;
+  durationMinutes?: number;
 }): BookingDateSlotValidation {
   const now = input.now ?? new Date();
+  const durationMinutes = input.durationMinutes ?? DEFAULT_SERVICE_DURATION_MINUTES;
   const selectedDate = input.selectedDate?.trim() ?? "";
   const selectedSlot = input.selectedSlot?.trim() ?? "";
   const today = todayIso(now);
   const todayHasNoRemainingSlots =
-    selectedDate === today && !hasAvailableSlotsForDate(selectedDate, now);
+    selectedDate === today && !hasAvailableSlotsForDate(selectedDate, now, durationMinutes);
 
   if (!selectedDate) {
     return {
@@ -337,8 +414,8 @@ export function validateBookingDateAndSlot(input: {
   }
 
   const slot = findSlotByValue(selectedSlot);
-  if (!slot || !isSlotAvailableForDate(slot, selectedDate, now)) {
-    if (!hasAvailableSlotsForDate(selectedDate, now)) {
+  if (!slot || !isSlotAvailableForDate(slot, selectedDate, now, durationMinutes)) {
+    if (!hasAvailableSlotsForDate(selectedDate, now, durationMinutes)) {
       return {
         dateStatus: "EXPIRED",
         slotStatus: "EXPIRED",
@@ -372,11 +449,13 @@ export function validateBookingDateTime(
   isoDate: string,
   slotValue: string,
   now = new Date(),
+  durationMinutes = DEFAULT_SERVICE_DURATION_MINUTES,
 ): { valid: true } | { valid: false; reason: BookingDateTimeValidationReason } {
   const result = validateBookingDateAndSlot({
     selectedDate: isoDate,
     selectedSlot: slotValue,
     now,
+    durationMinutes,
   });
   if (result.nextAction === "CONTINUE") return { valid: true };
   if (result.dateStatus !== "VALID") {

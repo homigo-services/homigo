@@ -18,16 +18,40 @@ import {
   HOMIGO_UPI_PAYMENT_AMOUNT,
 } from "./homigo-services";
 
+export const CONVERSATION_EXPIRED_RESTART: Record<CustomerPreferredLanguage, string> = {
+  en: "Your previous chat expired after 30 minutes of inactivity. Please start again from the main menu.",
+  mr: "३० मिनिटे निष्क्रिय राहिल्यामुळे तुमचे आधीचे संभाषण बंद झाले आहे. कृपया मुख्य मेनूमधून पुन्हा सुरू करा.",
+  hi: "30 मिनट तक कोई जवाब न मिलने पर पिछली बातचीत बंद हो गई है। कृपया मुख्य मेनू से फिर शुरू करें।",
+};
+
 export const GENERIC_ERROR: Record<CustomerPreferredLanguage, string> = {
-  en: "Sorry, something went wrong. Please try again in a moment.",
-  mr: "क्षमस्व, काहीतरी चूक झाली. कृपया थोड्या वेळाने पुन्हा प्रयत्न करा.",
-  hi: "क्षमा करें, कुछ गलत हो गया। कृपया थोड़ी देर बाद फिर कोशिश करें।",
+  en: "😕 Sorry, something got stuck.\n\nPlease try again. 😊",
+  mr: "😕 क्षमस्व! काहीतरी अडचण आली आहे.\n\nकृपया पुन्हा प्रयत्न करा. 😊",
+  hi: "😕 क्षमा करें! कुछ अड़चन आ गई है।\n\nकृपया फिर कोशिश करें। 😊",
 };
 
 export const INVALID_SERVICE_SELECTION: Record<CustomerPreferredLanguage, string> = {
   en: "Invalid selection. Please reply with a number from the service list.",
   mr: "चुकीची निवड. कृपया सेवा यादीतील क्रमांक पाठवा.",
   hi: "गलत चयन। कृपया सेवा सूची में से क्रमांक भेजें।",
+};
+
+export const ASK_OTHER_SERVICE_NAME: Record<CustomerPreferredLanguage, string> = {
+  en: "Please type the service name.",
+  mr: "कृपया सेवेचे नाव लिहा.",
+  hi: "कृपया सेवा का नाम लिखें।",
+};
+
+export const EMPTY_OTHER_SERVICE_NAME: Record<CustomerPreferredLanguage, string> = {
+  en: "Please enter the service name. It cannot be empty.",
+  mr: "कृपया सेवेचे नाव लिहा. ते रिकामे असू शकत नाही.",
+  hi: "कृपया सेवा का नाम लिखें। यह खाली नहीं हो सकता।",
+};
+
+export const CUSTOM_SERVICE_SAVED: Record<CustomerPreferredLanguage, string> = {
+  en: "Your request is saved. Homigo will review this service and contact you.",
+  mr: "तुमची विनंती जतन झाली आहे. Homigo ही सेवा तपासेल आणि तुमच्याशी संपर्क साधेल.",
+  hi: "आपका अनुरोध सेव हो गया है। Homigo इस सेवा की समीक्षा करेगा और आपसे संपर्क करेगा।",
 };
 
 export const COLLECT_AREA: Record<CustomerPreferredLanguage, string> = {
@@ -40,6 +64,12 @@ export const COLLECT_PINCODE: Record<CustomerPreferredLanguage, string> = {
   en: "Please send the 6-digit pincode.",
   mr: "कृपया ६ अंकी पिनकोड पाठवा.",
   hi: "कृपया 6 अंकों का पिनकोड भेजें।",
+};
+
+export const ASK_PROBLEM: Record<CustomerPreferredLanguage, string> = {
+  en: "Please describe the problem in a few words. For example: bathroom tap is leaking.",
+  mr: "नक्की! कृपया समस्या थोडक्यात सांगा. उदाहरण: बाथरूमचा नळ गळतो आहे.",
+  hi: "ठीक है। कृपया समस्या संक्षेप में बताएं। उदाहरण: बाथरूम का नल लीक हो रहा है।",
 };
 
 export const COLLECT_AREA_AND_PINCODE: Record<CustomerPreferredLanguage, string> = {
@@ -294,9 +324,9 @@ export const COLLECT_ADDRESS: Record<CustomerPreferredLanguage, string> = {
 };
 
 export const ASK_PREVIOUS_ADDRESS: Record<CustomerPreferredLanguage, string> = {
-  en: "Should I use your previous address?\n\n1 - Yes\n2 - No",
-  mr: "तुमचा मागील पत्ता वापरायचा का?\n\n1 - हो\n2 - नाही",
-  hi: "क्या आपका पिछला पता इस्तेमाल करूँ?\n\n1 - हाँ\n2 - नहीं",
+  en: "Choose an address option:\n\n1. Confirm saved address\n2. Change saved address\n3. Add a new address",
+  mr: "पत्त्याचा पर्याय निवडा:\n\n1. जतन केलेला पत्ता मान्य करा\n2. जतन केलेला पत्ता बदला\n3. नवीन पत्ता जोडा",
+  hi: "पते का विकल्प चुनें:\n\n1. सेव किया पता पुष्टि करें\n2. सेव किया पता बदलें\n3. नया पता जोड़ें",
 };
 
 export const ASK_NEW_COMPLETE_ADDRESS: Record<CustomerPreferredLanguage, string> = {
@@ -429,14 +459,17 @@ export function selectedDatePassedMessage(lang: CustomerPreferredLanguage): stri
   }[lang];
 }
 
-export function dateSelectionPrompt(lang: CustomerPreferredLanguage): string {
-  const options = bookingDateOptions(new Date(), lang);
+export function dateSelectionPrompt(
+  lang: CustomerPreferredLanguage,
+  now = new Date(),
+): string {
+  const options = bookingDateOptions(now, lang);
   const lines = options.map((o) => `${o.index}. ${o.label}`);
 
   const templates = {
-    mr: `सेवेसाठी तारीख निवडा:\n\n${lines.join("\n")}\n\nकृपया पर्याय क्रमांक पाठवा.`,
-    hi: `सेवा के लिए तारीख चुनें:\n\n${lines.join("\n")}\n\nकृपया विकल्प क्रमांक भेजें।`,
-    en: `Please select the date for your service:\n\n${lines.join("\n")}\n\nPlease reply with the option number.`,
+    mr: `📅 तुमच्यासाठी सोयीची तारीख निवडा.\n\n${lines.join("\n")}`,
+    hi: `📅 अपने लिए सुविधाजनक तारीख चुनें।\n\n${lines.join("\n")}`,
+    en: `📅 Choose a convenient date.\n\n${lines.join("\n")}`,
   };
 
   return templates[lang];
@@ -492,9 +525,9 @@ export const FAQ_RATE: Record<CustomerPreferredLanguage, string> = {
 };
 
 export const FAQ_PAYMENT: Record<CustomerPreferredLanguage, string> = {
-  en: "You can pay online after the booking is confirmed. I will share the payment options at that step.",
-  mr: "बुकिंग निश्चित झाल्यावर तुम्ही ऑनलाइन पेमेंट करू शकता. त्या वेळी पेमेंट पर्याय पाठवेन.",
-  hi: "बुकिंग कन्फ़र्म होने के बाद आप ऑनलाइन भुगतान कर सकते हैं। उस चरण पर भुगतान विकल्प भेजूँगा।",
+  en: "Homigo collects the approved service bill after the work is finished and the completion code is verified. If the technician visits and no service work is done, the visit charge is ₹300 after you confirm.",
+  mr: "काम संपल्यावर आणि पूर्णतेचा कोड तपासल्यावर Homigo मंजूर सेवा बिल घेतो. तंत्रज्ञ आले आणि सेवा काम झाले नाही, तर तुम्ही पुष्टी केल्यानंतर भेट शुल्क ₹300 आहे.",
+  hi: "काम पूरा होने और पूरा होने का कोड जाँचने के बाद Homigo मंजूर सेवा बिल लेता है। अगर तकनीशियन आए और सेवा कार्य नहीं हुआ, तो आपकी पुष्टि के बाद विज़िट शुल्क ₹300 है।",
 };
 
 export const FAQ_WORKER: Record<CustomerPreferredLanguage, string> = {
@@ -574,9 +607,9 @@ export function faqServiceAvailabilityReply(
   }
   if (service && !inCatalog) {
     const missing = {
-      en: `Homigo does not currently offer that service. We offer AC Technician, Electrician, Plumber, Carpenter and Motor Technician in ${city} only.`,
-      mr: `Homigo सध्या ती सेवा देत नाही. AC Technician, Electrician, Plumber, Carpenter आणि Motor Technician फक्त ${city} मध्ये आहेत.`,
-      hi: `Homigo अभी वह सेवा नहीं देता। AC Technician, Electrician, Plumber, Carpenter और Motor Technician केवल ${city} में हैं।`,
+      en: `Homigo does not currently offer that service. We offer Plumber, Electrician, AC Installation / Repair, Carpenter, Geyser Service & Repair and Other in ${city} only.`,
+      mr: `Homigo सध्या ती सेवा देत नाही. Plumber, Electrician, AC Installation / Repair, Carpenter, Geyser Service & Repair आणि Other फक्त ${city} मध्ये आहेत.`,
+      hi: `Homigo अभी वह सेवा नहीं देता। Plumber, Electrician, AC Installation / Repair, Carpenter, Geyser Service & Repair और Other केवल ${city} में हैं।`,
     };
     return missing[lang];
   }
@@ -654,12 +687,17 @@ export function capturedAddressConfirmationMessage(
   lang: CustomerPreferredLanguage,
   addressLine: string,
 ): string {
-  const templates = {
-    en: `Your address is saved as:\n\n${addressLine}\n\nPlease confirm:\n\n1. Yes, this is correct\n2. No, I want to edit it`,
-    mr: `तुमचा पत्ता नोंदवला आहे:\n\n${addressLine}\n\nकृपया निश्चित करा:\n\n1. हो, बरोबर आहे\n2. नाही, मी बदलू इच्छितो`,
-    hi: `आपका पता सहेज लिया है:\n\n${addressLine}\n\nकृपया पुष्टि करें:\n\n1. हाँ, यह सही है\n2. नहीं, मैं बदलना चाहता हूँ`,
+  const question = {
+    en: "📍 Is this address correct?",
+    mr: "📍 हा पत्ता बरोबर आहे का?",
+    hi: "📍 क्या यह पता सही है?",
   };
-  return templates[lang];
+  const choices = {
+    en: "1. Yes, this is correct\n2. No, I want to edit it",
+    mr: "1. हो, बरोबर आहे\n2. नाही, मी बदलू इच्छितो",
+    hi: "1. हाँ, यह सही है\n2. नहीं, मैं बदलना चाहता हूँ",
+  };
+  return `${addressLine}\n\n${question[lang]}\n\n${choices[lang]}`;
 }
 
 export function serviceChangeConfirmMessage(
@@ -696,9 +734,10 @@ export const NO_SAVED_ADDRESS: Record<CustomerPreferredLanguage, string> = {
 function slotOptionLines(
   lang: CustomerPreferredLanguage,
   serviceDate?: string,
+  now = new Date(),
 ): string[] {
   const slots = serviceDate
-    ? getAvailableSlotsForDate(serviceDate)
+    ? getAvailableSlotsForDate(serviceDate, now)
     : TIME_SLOTS;
   return slots.map((slot) => `${slot.index}. ${formatSlotDisplayLabel(slot, lang)}`);
 }
@@ -706,22 +745,18 @@ function slotOptionLines(
 export function slotSelectionPrompt(
   lang: CustomerPreferredLanguage,
   serviceDate?: string,
+  now = new Date(),
 ): string {
   const headers = {
-    mr: "कृपया सेवा वेळ निवडा:",
-    hi: "कृपया सेवा का समय चुनें:",
-    en: "Please select a time for the service:",
+    mr: "⏰ उपलब्ध वेळ निवडा.",
+    hi: "⏰ उपलब्ध समय चुनें।",
+    en: "⏰ Choose an available time.",
   };
-  const footers = {
-    mr: "कृपया यादीतील क्रमांक पाठवा.",
-    hi: "कृपया सूची से क्रमांक भेजें।",
-    en: "Please reply with the option number.",
-  };
-  const items = slotOptionLines(lang, serviceDate);
+  const items = slotOptionLines(lang, serviceDate, now);
   if (items.length === 0) {
     return NO_SLOTS_TODAY[lang];
   }
-  return `${headers[lang]}\n\n${items.join("\n\n")}\n\n${footers[lang]}`;
+  return `${headers[lang]}\n\n${items.join("\n")}`;
 }
 
 export const INVALID_SLOT: Record<CustomerPreferredLanguage, string> = {
@@ -741,11 +776,15 @@ export function rateCardQuoteMessage(
   serviceName: string,
   serviceDate: string,
   slot: string,
-  _amounts: CalculatedBookingAmounts,
+  amounts: CalculatedBookingAmounts,
 ): string {
   const dateLabel = formatDisplayDate(serviceDate, lang);
-  const cash = formatCurrency(HOMIGO_CASH_PAYMENT_AMOUNT);
-  const upi = formatCurrency(HOMIGO_UPI_PAYMENT_AMOUNT);
+  const bill =
+    Number(amounts?.final_amount) > 0
+      ? Number(amounts.final_amount)
+      : HOMIGO_CASH_PAYMENT_AMOUNT;
+  const cash = formatCurrency(bill);
+  const upi = formatCurrency(bill);
   const discount = formatCurrency(HOMIGO_UPI_DISCOUNT);
 
   const title = homigoRateCardTitle(serviceName, lang);
@@ -829,6 +868,141 @@ UPI — ${upi} (₹${HOMIGO_UPI_DISCOUNT} छूट)
   return templates[lang];
 }
 
+/** Display-only address lines for the booking summary. Stored address stays unchanged. */
+export function formatBookingSummaryAddress(address: string): string {
+  const raw = address.trim();
+  if (!raw) return "—";
+  if (raw.includes("\n")) {
+    return raw
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter(Boolean)
+      .join("\n");
+  }
+
+  const tokens = raw
+    .split(",")
+    .map((part) => part.trim())
+    .filter(Boolean);
+  if (tokens.length === 0) return raw;
+
+  const pin = /^[1-9]\d{5}$/.test(tokens[tokens.length - 1] ?? "")
+    ? tokens.pop()
+    : null;
+  const lines: string[] = [];
+  if (tokens.length >= 3) {
+    lines.push(tokens.slice(0, -2).join(", "));
+    lines.push(tokens.slice(-2).join(", "));
+  } else {
+    lines.push(...tokens);
+  }
+  if (pin) lines.push(pin);
+  return lines.join("\n") || raw;
+}
+
+function compactSummaryTimeLabel(label: string): string {
+  const parts = label.split(/\s+[—–]\s+/);
+  const tail = parts.length >= 2 ? parts[parts.length - 1] : undefined;
+  return tail?.trim() || label;
+}
+
+export function bookingSummaryMessage(
+  lang: CustomerPreferredLanguage,
+  parts: {
+    service: string;
+    address: string;
+    problem: string;
+    serviceDate: string;
+    slotValue: string;
+    finalAmount?: number;
+  },
+): string {
+  const dateLabel = formatDisplayDate(parts.serviceDate, lang);
+  const timeLabel = compactSummaryTimeLabel(
+    formatCustomerTimeSlotLabel(parts.slotValue, lang),
+  );
+  const fee = formatCurrency(
+    Number(parts.finalAmount) > 0 ? Number(parts.finalAmount) : HOMIGO_CASH_PAYMENT_AMOUNT,
+  );
+  const addressLines = formatBookingSummaryAddress(parts.address);
+  if (lang === "mr") {
+    return [
+      `🛠️ सेवा: ${parts.service}`,
+      "",
+      "📍 पत्ता:",
+      addressLines,
+      "",
+      `🔍 कामाचा प्रकार: ${parts.problem}`,
+      "",
+      `📅 तारीख: ${dateLabel}`,
+      "",
+      `⏰ वेळ: ${timeLabel}`,
+      "",
+      `💰 शुल्क: ${fee}`,
+      "",
+      "💳 पेमेंट पद्धत: काम पूर्ण झाल्यावर निवडा",
+      "",
+      "━━━━━━━━━━━━━━",
+      "",
+      "तपशील तपासा आणि पर्याय निवडा:",
+      "",
+      "1️⃣ ✅ बुकिंग मान्य करा",
+      "2️⃣ ✏️ तपशील बदला",
+      "3️⃣ ❌ बुकिंग रद्द करा",
+    ].join("\n");
+  }
+  if (lang === "hi") {
+    return [
+      `🛠️ सेवा: ${parts.service}`,
+      "",
+      "📍 पता:",
+      addressLines,
+      "",
+      `🔍 काम का प्रकार: ${parts.problem}`,
+      "",
+      `📅 तारीख: ${dateLabel}`,
+      "",
+      `⏰ समय: ${timeLabel}`,
+      "",
+      `💰 शुल्क: ${fee}`,
+      "",
+      "💳 भुगतान का तरीका: काम पूरा होने पर चुनें",
+      "",
+      "━━━━━━━━━━━━━━",
+      "",
+      "विवरण जाँचें और एक विकल्प चुनें:",
+      "",
+      "1️⃣ ✅ बुकिंग पक्की करें",
+      "2️⃣ ✏️ विवरण बदलें",
+      "3️⃣ ❌ बुकिंग रद्द करें",
+    ].join("\n");
+  }
+  return [
+    `🛠️ Service: ${parts.service}`,
+    "",
+    "📍 Address:",
+    addressLines,
+    "",
+    `🔍 Work required: ${parts.problem}`,
+    "",
+    `📅 Date: ${dateLabel}`,
+    "",
+    `⏰ Time: ${timeLabel}`,
+    "",
+    `💰 Fee: ${fee}`,
+    "",
+    "💳 Payment method: Choose after service",
+    "",
+    "━━━━━━━━━━━━━━",
+    "",
+    "Review the details and choose an option:",
+    "",
+    "1️⃣ ✅ Confirm Booking",
+    "2️⃣ ✏️ Change Details",
+    "3️⃣ ❌ Cancel Booking",
+  ].join("\n");
+}
+
 export const RATE_CARD_ACCEPTED: Record<CustomerPreferredLanguage, string> = {
   en: "Thank you. Homigo has received your service request. Booking details will be shared shortly.",
   mr: "धन्यवाद. Homigo ने तुमची सेवा विनंती नोंदवली आहे. बुकिंगची माहिती लवकरच दिली जाईल.",
@@ -842,9 +1016,9 @@ export const RATE_CARD_REJECTED: Record<CustomerPreferredLanguage, string> = {
 };
 
 export const INVALID_RATE_CARD_REPLY: Record<CustomerPreferredLanguage, string> = {
-  en: "Please reply for the charges:\n1 - Accept\n2 - Decline",
-  mr: "कृपया शुल्कासाठी उत्तर द्या:\n1 - मान्य करा\n2 - नकार द्या",
-  hi: "कृपया शुल्क के लिए उत्तर दें:\n1 - स्वीकार करें\n2 - अस्वीकार करें",
+  en: "Please choose:\n1️⃣ Confirm Booking\n2️⃣ Change Details\n3️⃣ Cancel Booking",
+  mr: "कृपया निवडा:\n1️⃣ बुकिंग मान्य करा\n2️⃣ तपशील बदला\n3️⃣ बुकिंग रद्द करा",
+  hi: "कृपया चुनें:\n1️⃣ बुकिंग पक्की करें\n2️⃣ विवरण बदलें\n3️⃣ बुकिंग रद्द करें",
 };
 
 export const WORKER_MATCHING_PENDING: Record<CustomerPreferredLanguage, string> = {
@@ -867,9 +1041,9 @@ export function returningCustomerGreetingWithMenu(
   menuBody: string,
 ): string {
   const greetings = {
-    en: "Hello. Welcome back to Homigo.\n\n",
-    mr: "नमस्कार. Homigo मध्ये परत स्वागत आहे.\n\n",
-    hi: "नमस्ते. Homigo में वापस स्वागत है।\n\n",
+    en: "Welcome Back to Homigo! 👋\n\n",
+    mr: "Homigo मध्ये पुन्हा स्वागत आहे! 👋\n\n",
+    hi: "Homigo में वापस स्वागत है! 👋\n\n",
   };
   return `${greetings[lang]}${menuBody}`;
 }

@@ -8,8 +8,12 @@ import type { BookingCreateInput } from "@/lib/bookings/queries";
 import {
   requireAdminApiAccess,
 } from "@/lib/workers/api-auth";
+import { fixtureBookingList, isUiFixtureMode } from "@/lib/dev/ui-fixture";
 
 export async function GET(request: Request) {
+  if (isUiFixtureMode()) {
+    return NextResponse.json({ success: true, bookings: fixtureBookingList });
+  }
   const denied = await requireAdminApiAccess(request);
   if (denied) return denied;
 

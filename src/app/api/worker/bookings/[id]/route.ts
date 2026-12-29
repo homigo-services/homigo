@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { canExposeDevOtpInApi, isWhatsappMockSendEnabled } from "@/lib/env/runtime";
 import { confirmCashPayment } from "@/lib/bookings/cash-payment-completion";
+import { requestVisitOnlyCharge } from "@/lib/finance/visit-only";
 import { executeCompletionOtpRequest } from "@/lib/bookings/completion-otp-request";
 import { executeWorkerCompletionOtpVerification } from "@/lib/bookings/completion-otp-verify";
 import { createSupabaseServiceClient } from "@/lib/supabase-server";
@@ -17,6 +18,9 @@ const OTP_REQUEST_ERRORS: Record<string, string> = {
   already_verified: "Service completion is already verified.",
   customer_not_found: "Customer contact not found.",
   update_failed: "Unable to generate completion OTP.",
+  otp_not_delivered: "The completion OTP could not be sent on WhatsApp. Request it again.",
+  delivery_unconfirmed:
+    "WhatsApp did not confirm delivery. Do not request another code until this one expires.",
 };
 
 const OTP_VERIFY_ERRORS: Record<string, string> = {
@@ -47,7 +51,12 @@ function actionFromRequest(request: Request): string {
   if (queryAction) return queryAction;
   const parts = url.pathname.split("/").filter(Boolean);
   const last = parts.at(-1) ?? "";
-  if (last === "request-completion-otp" || last === "verify-completion-otp" || last === "confirm-cash") {
+  if (
+    last === "request-completion-otp" ||
+    last === "verify-completion-otp" ||
+    last === "confirm-cash" ||
+    last === "request-visit-only"
+  ) {
     return last;
   }
   return "";
@@ -147,6 +156,35 @@ async function handleVerifyCompletionOtp(request: Request, bookingId: string) {
   });
 }
 
+async function handleRequestVisitOnly(request: Request, bookingId: string) {
+  const authorized = await requireAssignedWorker(request, bookingId);
+  if (authorized instanceof NextResponse) return authorized;
+
+  const result = await requestVisitOnlyCharge(authorized.supabase, {
+    bookingId,
+    workerId: authorized.workerId,
+  });
+
+  if (!result.ok) {
+    return NextResponse.json(
+      {
+        ok: false,
+        error: result.error,
+        message:
+          result.error === "schema_unavailable"
+            ? "Visit-only charging is not available until the finance migration is applied."
+            : "Unable to request visit-only confirmation.",
+      },
+      { status: 400 },
+    );
+  }
+
+  return NextResponse.json({
+    ok: true,
+    already_requested: result.alreadyRequested ?? false,
+  });
+}
+
 async function handleConfirmCash(request: Request, bookingId: string) {
   const authorized = await requireAssignedWorker(request, bookingId);
   if (authorized instanceof NextResponse) return authorized;
@@ -195,6 +233,9 @@ export async function POST(request: Request, context: RouteContext) {
     }
     if (action === "confirm-cash") {
       return await handleConfirmCash(request, bookingId);
+    }
+    if (action === "request-visit-only") {
+      return await handleRequestVisitOnly(request, bookingId);
     }
     return NextResponse.json({ ok: false, error: "not_found" }, { status: 404 });
   } catch (err) {

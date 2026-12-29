@@ -1,6 +1,7 @@
 import {
   looksLikeAddressChangeIntent,
   looksLikeAddressNotYetProvided,
+  looksLikeArrivalOrStatusQuestion,
 } from "./address-change-intent";
 import type { ExtractedBookingIntent } from "./intent-extract";
 import { extractWholeMessageYesNo, hasUsableExtractedFields, looksLikeNonBookingChatter } from "./intent-extract";
@@ -75,7 +76,7 @@ const BACK_RE =
 const HELP_RE =
   /^(help|help me|मदत|मदद|सहाय्य|i don't understand|i dont understand|i do not understand|don't understand|dont understand|समझ नहीं|समझ नही|समजलं नाही|समजले नाही)[!.?]*$/i;
 const USE_SAVED_RE =
-  /\b(same address|old address|previous address|use previous|address same|तोच address|मागचा address|पिछला address|saved address)\b|previous address (continue|use)|old address use|same address theva|मागचा.*वापरा/i;
+  /\b(same address|old address|previous address|use previous|address same|toch address|तोच address|मागचा address|पिछला address|saved address)\b|previous address (continue|use)|old address use|same address theva|toch address use|मागचा.*वापरा/i;
 const CHANGE_ADDRESS_RE =
   /\b(change address|address change|new address|another address|different address|address badla|पत्ता बदला|address बदला|नया address|दुसरा address|update (my )?address|correct (my )?address|wrong address|not my address|change (my )?(location|pincode|pin)|wrong pincode|wrong pin)\b/i;
 const EDIT_RE =
@@ -94,7 +95,13 @@ const PAYMENT_RE =
 const PAYMENT_QUERY_RE =
   /\b(payment|pay online|online\s+(karu|pay)|razorpay|upi|cash)\b.*\b(karu|shakto|can|possible|ka\??|कसे|कैसे)\b|\b(payment|pay)\s+(online|kaise|kasa)|पेमेंट|भुगतान/i;
 const BOOKING_STATUS_RE =
-  /^(status|booking status)[!.?]*$|\b(booking status|my booking|where is my booking|booking kuth|kuthparyant|confirm ahe ka|worker assign zala|payment zala|बुकिंग status|बुकिंग कुठे)\b/i;
+  /^(status|booking status)[!.?]*$|\b(booking status|my booking|where is my booking|booking kuth|kuthparyant|confirm ahe ka|worker assign zala|payment zala|बुकिंग status|बुकिंग कुठे)\b|(magchi|मागची|previous|last).{0,16}(booking|buking|बुकिंग)|(booking|buking|बुकिंग).{0,24}(kay zali|kay zhali|kuthe|pohchli|pahochli|काय झाली)/i;
+
+const ANOTHER_BOOKING_RE =
+  /(dusri|dusra|dusrya|doosri|another|new|navin|नवीन|दुसरी).{0,20}(booking|buking|बुकिंग)/i;
+
+const RESUME_BOOKING_RE =
+  /(continue|resume|unfinished|adhuri|अधूरी).{0,24}(booking|buking|बुकिंग)|(booking|buking|बुकिंग).{0,16}(continue|resume|pudhe|चालू)/i;
 const WORKER_STATUS_RE =
   /\b(worker status|where is (the )?worker|technician (coming|reached)|worker (coming|reached)|worker kadhi|worker yeil|technician kadhi|कार्यकर्ता|टेक्निशियन येत)\b/i;
 const RATE_QUERY_RE =
@@ -115,6 +122,20 @@ export function shouldStartCleanBookingFromGreeting(
   extracted: ExtractedBookingIntent,
 ): boolean {
   if (state === "worker_assignment") return false;
+  if (
+    isGreeting(text) &&
+    (state === "service_selection" ||
+      state === "alternate_mobile_confirmation" ||
+      state === "rate_card_confirmation" ||
+      state === "date_selection" ||
+      state === "slot_selection" ||
+      state === "address_collection" ||
+      state === "pincode_collection" ||
+      state === "booking_confirmation" ||
+      state === "reschedule")
+  ) {
+    return false;
+  }
   if (isPaymentOrAssignmentLocked({ conversationState: state })) return false;
   if (hasUsableExtractedFields(extracted)) return false;
   return looksLikeStandaloneNewBookingStart(text);
@@ -210,6 +231,29 @@ export function looksLikeBookingStatusQuery(text: string): boolean {
   return BOOKING_STATUS_RE.test(text.trim());
 }
 
+/** A second booking, not a question about the previous one. */
+export function looksLikeAnotherBooking(text: string): boolean {
+  const trimmed = text.trim();
+  if (!trimmed || looksLikeBookingStatusQuery(trimmed)) return false;
+  return ANOTHER_BOOKING_RE.test(trimmed);
+}
+
+export function looksLikeResumeBooking(text: string): boolean {
+  const trimmed = text.trim();
+  if (
+    !trimmed ||
+    looksLikeAnotherBooking(trimmed) ||
+    looksLikeBookingStatusQuery(trimmed)
+  ) {
+    return false;
+  }
+  return RESUME_BOOKING_RE.test(trimmed);
+}
+
+export function asksForPreviousBooking(text: string): boolean {
+  return /(magchi|मागची|previous|last|जुनी)/i.test(text.trim());
+}
+
 export function looksLikeWorkerQuery(text: string): boolean {
   return WORKER_STATUS_RE.test(text.trim());
 }
@@ -279,6 +323,9 @@ export function classifyCustomerIntent(input: {
   if (!text) return "UNKNOWN";
 
   if (looksLikeCancelIntent(text)) return "CANCEL_BOOKING";
+  if (looksLikeArrivalOrStatusQuestion(text) && !input.extracted.pincode && !input.extracted.addressLine) {
+    return "WORKER_QUERY";
+  }
   if (looksLikeBackIntent(text)) return "GO_BACK";
   if (looksLikeHelpIntent(text)) return "HELP";
   if (looksLikeUseSavedAddress(text)) return "USE_SAVED_ADDRESS";

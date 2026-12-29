@@ -159,7 +159,7 @@ function onboardingMessageTemplatePresent() {
   try {
     const src = readFileSync(messagesSourcePath, "utf8");
     return (
-      src.includes("Welcome to Homigo.") &&
+      src.includes("Welcome to Homigo!") &&
       src.includes("1. मराठी") &&
       src.includes("2. हिंदी") &&
       src.includes("3. English")
@@ -319,7 +319,7 @@ async function run() {
       res.ok &&
         customer?.preferred_language === expectedLang &&
         conv?.state === "service_selection" &&
-        conv?.context?.phase === "ready",
+        conv?.context?.phase === "nav_menu",
       `lang=${customer?.preferred_language} state=${conv?.state}`,
     );
 
@@ -372,7 +372,7 @@ async function run() {
       "Completed booking + hi → new booking keeps language",
       res.ok &&
         conv?.state === "service_selection" &&
-        conv?.context?.phase === "ready" &&
+        conv?.context?.phase === "nav_menu" &&
         conv?.context?.phase !== "completed" &&
         conv?.state !== "worker_assignment" &&
         conv?.state !== "language_selection",
@@ -424,10 +424,11 @@ async function run() {
 
     const conv = await getConversation(mobile);
     log(
-      "worker_assignment + hi → keep matching state",
+      "worker_assignment + hi → new welcome menu, booking row stays",
       res.ok &&
-        conv?.state === "worker_assignment" &&
-        conv?.context?.phase === "worker_matching_pending" &&
+        conv?.state === "service_selection" &&
+        conv?.context?.phase === "nav_menu" &&
+        conv?.state !== "worker_assignment" &&
         conv?.state !== "language_selection",
       `state=${conv?.state} phase=${conv?.context?.phase ?? "none"}`,
     );
@@ -536,7 +537,7 @@ async function run() {
       "language_selection stale phase + onboarding + 1 → language parsed",
       res.ok &&
         conv?.state === "service_selection" &&
-        conv?.context?.phase === "ready" &&
+        conv?.context?.phase === "nav_menu" &&
         cust?.preferred_language === "mr",
       `state=${conv?.state} lang=${cust?.preferred_language}`,
     );
@@ -586,11 +587,11 @@ async function run() {
 
     const conv = await getConversation(mobile);
     log(
-      "worker_assignment + status → no onboarding reset",
+      "worker_assignment + status → welcome menu, not the pending-step loop",
       res.ok &&
-        conv?.state === "worker_assignment" &&
+        conv?.state === "service_selection" &&
         conv?.state !== "language_selection" &&
-        conv?.context?.phase === "worker_matching_pending",
+        conv?.context?.phase === "nav_menu",
       `state=${conv?.state} phase=${conv?.context?.phase ?? "none"}`,
     );
 

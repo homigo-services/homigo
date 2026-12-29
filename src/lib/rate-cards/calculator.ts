@@ -17,8 +17,9 @@ export interface CalculatedBookingAmounts {
  * Deterministic amounts from a rate card row.
  * Uses stored schema fields — no invented percentages.
  *
- * final_amount = base_amount + lead_charge (customer-facing service amount)
- * worker_earning = final_amount - platform_commission - lead_charge
+ * final_amount = base_amount + lead_charge (customer-facing approved bill)
+ * worker_earning preview = final_amount - platform_commission
+ * Collection-time commission is posted from versioned service rules, not this preview.
  */
 export function calculateBookingAmounts(
   card: Pick<
@@ -30,7 +31,7 @@ export function calculateBookingAmounts(
   const lead_charge = toAmount(card.lead_charge);
   const platform_commission = toAmount(card.platform_commission);
   const final_amount = base_amount + lead_charge;
-  const worker_earning = final_amount - platform_commission - lead_charge;
+  const worker_earning = final_amount - platform_commission;
 
   return {
     base_amount,

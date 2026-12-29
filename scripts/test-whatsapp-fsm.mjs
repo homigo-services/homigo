@@ -55,6 +55,7 @@ import {
   isPastDate,
   isSlotAvailableForDate,
   isValidIndianPincode,
+  bookingDateOptions,
   parseBookingDateSelection,
   parseCustomerDateInput,
   parseSlotSelection,
@@ -136,20 +137,30 @@ function run() {
     ),
   );
 
-  log("date menu 1 parses today", parseCustomerDateInput("1") === todayIso());
-  log("date menu 2 parses tomorrow", parseCustomerDateInput("2") === tomorrowIso());
-  log('date menu "3" alone is null (custom date step)', parseCustomerDateInput("3") === null);
+  const dateChoices = bookingDateOptions(new Date());
+  const firstDate = dateChoices.find((option) => option.iso)?.iso ?? null;
+  const secondDate = dateChoices.filter((option) => option.iso)[1]?.iso ?? null;
+  const customChoice = String(dateChoices.find((option) => !option.iso)?.index ?? "");
+  log("date menu 1 parses the first open date", parseCustomerDateInput("1") === firstDate);
   log(
-    "parseBookingDateSelection menu 1 = today",
-    parseBookingDateSelection("1") === todayIso(),
+    "date menu 2 parses the next open date or starts custom entry",
+    secondDate ? parseCustomerDateInput("2") === secondDate : parseCustomerDateInput("2") === null,
   );
   log(
-    "parseBookingDateSelection menu 2 = tomorrow",
-    parseBookingDateSelection("2") === tomorrowIso(),
+    "custom date menu choice is null until a date is typed",
+    parseCustomerDateInput(customChoice) === null,
   );
   log(
-    'parseBookingDateSelection menu "3" is null (custom prompt)',
-    parseBookingDateSelection("3") === null,
+    "parseBookingDateSelection menu 1 = first open date",
+    parseBookingDateSelection("1") === firstDate,
+  );
+  log(
+    "parseBookingDateSelection menu 2 = next open date or custom",
+    secondDate ? parseBookingDateSelection("2") === secondDate : parseBookingDateSelection("2") === null,
+  );
+  log(
+    "parseBookingDateSelection custom menu choice is null",
+    parseBookingDateSelection(customChoice) === null,
   );
   log(
     "DD-MM-YYYY parses",
@@ -337,10 +348,18 @@ function run() {
   log("no intent दुसरा address", extractYesNo("दुसरा address") === "no");
 
   const dateMenu = extractBookingIntent("1", { state: "date_selection" });
-  log("date menu 1 is today not service", dateMenu.dateIso === todayIso() && !dateMenu.serviceName);
+  log(
+    "date menu 1 is the first open date not service",
+    dateMenu.dateIso === (bookingDateOptions(new Date()).find((option) => option.iso)?.iso ?? null) &&
+      !dateMenu.serviceName,
+  );
   log("date menu 1 is not a flat number", !dateMenu.houseNumber);
   log("date menu 01 is not today", parseBookingDateSelection("01") === null);
-  log("date menu 1. is today", parseBookingDateSelection("1.") === todayIso());
+  log(
+    "date menu 1. is the first open date",
+    parseBookingDateSelection("1.") ===
+      (bookingDateOptions(new Date()).find((option) => option.iso)?.iso ?? null),
+  );
   log("slot 01 is rejected", parseSlotSelection("01") === null);
   log("slot 1. is first slot", parseSlotSelection("1.")?.index === 1);
   const mixedYes = extractBookingIntent("Flat 404 Taklene Panvel 410221 yes");
@@ -757,17 +776,26 @@ function run() {
     JSON.stringify(noSlotsLeft),
   );
 
-  const greetingStarts = ["hi", "hello", "hey", "start", "new booking", "book", "I want to book"];
-  for (const text of greetingStarts) {
+  const greetingsOnly = ["hi", "hello", "hey"];
+  const explicitNewBooking = ["start", "new booking", "book", "I want to book"];
+  for (const text of [...greetingsOnly, ...explicitNewBooking]) {
     const extracted = extractBookingIntent(text);
     log(
       `fresh "${text}" does not assign a service`,
       !extracted.serviceName && !hasUsableExtractedFields(extracted),
       JSON.stringify(extracted),
     );
+  }
+  for (const text of greetingsOnly) {
+    log(
+      `fresh "${text}" keeps the in-progress booking from date_selection`,
+      !shouldStartCleanBookingFromGreeting("date_selection", text, extractBookingIntent(text)),
+    );
+  }
+  for (const text of explicitNewBooking) {
     log(
       `fresh "${text}" starts a clean booking from date_selection`,
-      shouldStartCleanBookingFromGreeting("date_selection", text, extracted),
+      shouldStartCleanBookingFromGreeting("date_selection", text, extractBookingIntent(text)),
     );
   }
 

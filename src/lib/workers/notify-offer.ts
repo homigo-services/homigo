@@ -1,15 +1,22 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { MOCK_NOTIFICATION_MARKER, isMockProviderMessageId } from "@/lib/env/runtime";
-import { sendSmsText } from "@/lib/sms/client";
-import { sendWhatsAppText } from "@/lib/whatsapp/client";
+import { isSmsFallbackEnabled, MOCK_NOTIFICATION_MARKER, isMockProviderMessageId } from "@/lib/env/runtime";
+import { sendSmsTemplate } from "@/lib/sms/client";
+import { SMS_TEMPLATE_ENV } from "@/lib/sms/dlt-templates";
+import { sendWorkerOfferWhatsApp } from "@/lib/whatsapp/client";
+import { classifyWhatsAppProviderResult } from "@/lib/whatsapp/client";
+import {
+  beginWhatsAppEffect,
+  currentWebhookLease,
+  finishWhatsAppEffect,
+  isWebhookRpcMissing,
+  markWebhookDeliveryAmbiguous,
+  parseRpcObject,
+  WebhookOwnershipLost,
+} from "@/lib/whatsapp/webhook-lease";
 import { formatIsoAsDdMmYyyy } from "@/lib/whatsapp/slots";
 import type { CreatedOfferRecord } from "./offers";
 import { workerLog } from "./worker-log";
-import {
-  shortOfferReference,
-  workerOfferNotificationMessage,
-  workerOfferSmsMessage,
-} from "./worker-messages";
+import { shortOfferReference, workerOfferNotificationMessage } from "./worker-messages";
 
 type NotifyChannel = "app" | "whatsapp" | "sms";
 
@@ -91,6 +98,38 @@ async function upsertNotificationRecord(
   },
 ): Promise<void> {
   const now = new Date().toISOString();
+  const lease = currentWebhookLease();
+  if (lease?.lost) throw new WebhookOwnershipLost();
+  if (typeof supabase.rpc !== "function") {
+    if (lease) throw new WebhookOwnershipLost();
+  } else {
+  const fenced = await supabase.rpc("upsert_worker_notification_as_owner", {
+    p_message_id: lease?.messageId ?? null,
+    p_token: lease?.token ?? "notification",
+    p_offer_id: input.offerId,
+    p_worker_id: input.workerId,
+    p_channel: input.channel,
+    p_idempotency_key: input.idempotencyKey,
+    p_status: input.status,
+    p_provider_message_id: input.providerMessageId ?? null,
+    p_error_message: input.errorMessage ?? null,
+    p_mocked: input.mocked === true,
+  });
+  if (!fenced.error) {
+    const body = parseRpcObject(fenced.data);
+    if (body?.error === "ownership_lost") throw new WebhookOwnershipLost();
+    if (body?.ok === true) return;
+    throw new Error(String(body?.error ?? "notification record failed"));
+  }
+  if (lease) {
+    if (isWebhookRpcMissing(fenced.error.message)) throw new WebhookOwnershipLost();
+    throw new Error(fenced.error.message);
+  }
+  if (!isWebhookRpcMissing(fenced.error.message)) {
+    throw new Error(fenced.error.message);
+  }
+  }
+
   const { data: existing } = await supabase
     .from("notification_records")
     .select("id, status, provider_message_id, error_message, sent_at")
@@ -164,7 +203,7 @@ async function loadOfferNotificationContext(
   };
 }
 
-/** Notify one worker about one offer across app + WhatsApp + SMS. */
+/** Notify one worker about one offer across app + WhatsApp. */
 export async function notifyWorkerOffer(
   supabase: SupabaseClient,
   input: {
@@ -204,7 +243,45 @@ export async function notifyWorkerOffer(
 
   // WhatsApp
   const waKey = `offer:${input.offerId}:whatsapp`;
-  const waResult = await sendWhatsAppText(input.workerMobile, waBody);
+  const { data: existingWa } = await supabase
+    .from("notification_records")
+    .select("id, status, provider_message_id, error_message, sent_at")
+    .eq("idempotency_key", waKey)
+    .maybeSingle();
+  if (shouldSkipNotificationResend(existingWa, {})) {
+    return;
+  }
+  const waGate = await beginWhatsAppEffect(supabase, {
+    key: waKey,
+    kind: "worker_offer_whatsapp",
+    recordId: input.offerId,
+  });
+  if (waGate.action === "unavailable" || waGate.action === "skip") return;
+  const waResult = await sendWorkerOfferWhatsApp(input.workerMobile, waBody, {
+    service: context.serviceType,
+    area: context.area,
+    date: context.serviceDate,
+    slot: context.preferredTimeSlot,
+    ref: context.bookingReference ?? "",
+  });
+  if (waGate.action === "send") {
+    const outcome = classifyWhatsAppProviderResult(waResult);
+    if (outcome === "sent") {
+      if (waResult.messageId) {
+        await supabase.rpc("note_whatsapp_effect_accepted", {
+          p_key: waGate.key,
+          p_token: currentWebhookLease()?.token ?? "notification",
+          p_provider_message_id: waResult.messageId,
+        });
+      }
+      await finishWhatsAppEffect(supabase, waGate.key, "sent", waResult.messageId ?? null);
+    } else if (outcome === "failed") {
+      await finishWhatsAppEffect(supabase, waGate.key, "failed", null);
+    } else {
+      markWebhookDeliveryAmbiguous();
+      return;
+    }
+  }
   const waStore = notificationStoreFieldsFromSend(waResult);
   await upsertNotificationRecord(supabase, {
     offerId: input.offerId,
@@ -225,29 +302,35 @@ export async function notifyWorkerOffer(
     result: waStore.mocked ? MOCK_NOTIFICATION_MARKER : waResult.error,
   });
 
-  // SMS
-  const smsBody = workerOfferSmsMessage(context);
-  const smsKey = `offer:${input.offerId}:sms`;
-  const smsResult = await sendSmsText(input.workerMobile, smsBody);
-  const smsStore = notificationStoreFieldsFromSend(smsResult);
-  await upsertNotificationRecord(supabase, {
-    offerId: input.offerId,
-    workerId: input.workerId,
-    channel: "sms",
-    idempotencyKey: smsKey,
-    status: smsStore.status,
-    providerMessageId: smsStore.providerMessageId,
-    errorMessage: smsStore.errorMessage,
-    mocked: smsStore.mocked,
-  });
+  if (!waResult.ok && isSmsFallbackEnabled()) {
+    const smsKey = `offer:${input.offerId}:sms`;
+    const smsResult = await sendSmsTemplate(input.workerMobile, SMS_TEMPLATE_ENV.workerOffer, {
+      service: context.serviceType,
+      area: context.area,
+      date: context.serviceDate,
+      slot: context.preferredTimeSlot,
+      ref: context.bookingReference,
+    });
+    const smsStore = notificationStoreFieldsFromSend(smsResult);
+    await upsertNotificationRecord(supabase, {
+      offerId: input.offerId,
+      workerId: input.workerId,
+      channel: "sms",
+      idempotencyKey: smsKey,
+      status: smsStore.status,
+      providerMessageId: smsStore.providerMessageId,
+      errorMessage: smsStore.errorMessage,
+      mocked: smsStore.mocked,
+    });
+    workerLog("WORKER-NOTIFICATION", {
+      offerId: input.offerId,
+      workerId: input.workerId,
+      channel: "sms",
+      status: smsStore.mocked ? "mocked" : smsStore.status,
+      result: smsStore.mocked ? MOCK_NOTIFICATION_MARKER : smsResult.error,
+    });
+  }
 
-  workerLog("WORKER-NOTIFICATION", {
-    offerId: input.offerId,
-    workerId: input.workerId,
-    channel: "sms",
-    status: smsStore.mocked ? "mocked" : smsStore.status,
-    result: smsStore.mocked ? MOCK_NOTIFICATION_MARKER : smsResult.error,
-  });
 }
 
 export async function notifyWorkersForOffers(

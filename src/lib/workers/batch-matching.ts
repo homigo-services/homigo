@@ -1,20 +1,20 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { updateServiceRequestStatus } from "@/lib/service-requests/queries";
+import { parseAddressComponents } from "@/lib/whatsapp/address-validate";
 import { WORKER_BATCH_SIZE } from "@/lib/whatsapp/homigo-services";
 import {
+  type BatchStatusSummary,
   canAdvanceMatchingAfterExpiry,
   canCreateNextBatch,
   expireDuePendingOffers,
   getBatchStatus,
   matchWorkersForServiceRequest,
-  type BatchStatusSummary,
 } from "./matching";
+import { notifyWorkersForOffers } from "./notify-offer";
 import {
-  createWorkerOffersForBatch,
   type CreatedOfferRecord,
+  createWorkerOffersForBatch,
   type DevOfferAcceptLink,
 } from "./offers";
-import { notifyWorkersForOffers } from "./notify-offer";
 import { workerLog } from "./worker-log";
 
 export interface BatchMatchingResult {
@@ -90,6 +90,8 @@ export async function startWorkerMatchingWithNotifications(
     area: string;
     pincode: string;
     addressLine?: string | null;
+    flatNumber?: string | null;
+    buildingName?: string | null;
   },
 ): Promise<BatchMatchingResult> {
   const { startWorkerMatchingBatch1 } = await import("./offers");
@@ -148,9 +150,17 @@ export async function startNextWorkerMatchingBatch(
     });
   }
 
-  const gate = await canCreateNextBatch(supabase, serviceRequestId, currentBatch);
+  const gate = await canCreateNextBatch(
+    supabase,
+    serviceRequestId,
+    currentBatch,
+  );
   if (!gate.allowed) {
-    const status = await getBatchStatus(supabase, serviceRequestId, currentBatch);
+    const status = await getBatchStatus(
+      supabase,
+      serviceRequestId,
+      currentBatch,
+    );
     return {
       batch: status.data,
       offers: [],
@@ -180,11 +190,18 @@ export async function startNextWorkerMatchingBatch(
   }
 
   const excluded = await getExcludedWorkerIds(supabase, serviceRequestId);
+  const parsedVisit = parseAddressComponents({
+    area: ctx.area,
+    pincode: ctx.pincode,
+    addressLine: ctx.addressLine,
+  });
   const matched = await matchWorkersForServiceRequest(supabase, {
     serviceType: ctx.serviceType,
     area: ctx.area,
     pincode: ctx.pincode,
     addressLine: ctx.addressLine,
+    flatNumber: parsedVisit.flatNumber,
+    buildingName: parsedVisit.buildingName,
     excludeWorkerIds: excluded,
   });
 
@@ -207,12 +224,10 @@ export async function startNextWorkerMatchingBatch(
   }
 
   if (matched.workers.length === 0) {
-    await updateServiceRequestStatus(supabase, serviceRequestId, "worker_not_found");
-
     workerLog("WORKER-MATCHING", {
       serviceRequestId,
-      status: "worker_not_found",
-      result: "no_eligible_workers",
+      status: "new",
+      result: "pending_admin_review",
     });
 
     return {

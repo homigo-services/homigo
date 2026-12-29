@@ -341,12 +341,13 @@ async function run() {
     await postWebhook(mobile, "3");
     status = await getStatus(mobile);
     log(
-      "2. English → service menu",
+      "2. English → welcome menu",
       status.conversation?.state === "service_selection" &&
-        status.conversation?.context?.phase === "ready",
+        status.conversation?.context?.phase === "nav_menu",
       `state=${status.conversation?.state} phase=${status.conversation?.context?.phase}`,
     );
 
+    await postWebhook(mobile, "1");
     await postWebhook(mobile, String(plumberIndex));
     status = await getStatus(mobile);
     if (status.conversation?.state === "service_selection") {
@@ -456,13 +457,13 @@ async function run() {
     await postWebhook(mobile, "1");
     status = await waitFor(async () => {
       const next = await getStatus(mobile);
-      return next.conversation?.state === "worker_assignment" ? next : null;
+      return next.conversation?.state === "completed" ? next : null;
     });
     if (!status) status = await getStatus(mobile);
 
     log(
-      "9. Rate card accepted → worker matching",
-      status.conversation?.state === "worker_assignment" &&
+      "9. Rate card accepted → booking closed, worker matching stays on the request",
+      status.conversation?.state === "completed" &&
         status.serviceRequest?.rate_card_accepted === true &&
         !status.booking,
       `state=${status.conversation?.state} phase=${status.conversation?.context?.phase} offers=${status.offers?.length ?? 0}`,

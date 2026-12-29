@@ -2,6 +2,7 @@ import { isValidIndianPincode } from "./slots";
 import {
   getHomigoServiceAreaCity,
   isHomigoServiceAreaPincode,
+  isOutsideHomigoLocality,
   normalizePalgharArea,
   validateAreaAndPincode,
   validateMaharashtraPincode,
@@ -254,7 +255,51 @@ export function isTooShortAddressInput(text: string): boolean {
 
 /** Single tokens that are chat replies, not Maharashtra localities or buildings. */
 const CONVERSATIONAL_LOCATION_TOKEN_RE =
-  /^(yes|yeah|yep|yup|no|nope|nah|ok|okay|fine|sure|home|hello|hey|thanks|thank|please|wait|good|nice|cool|great|hmm|well|sorry|right|wrong|edit|continue|confirm|accept|correct|previous|actually|random|house|today|tomorrow|morning|anytime|what|why|when|where|which|who|how|welcome|bye|goodbye|namaste|namaskar|haan|ho|kara|nahi|nahin|nahiye|ajun|dilach|dila|karaycha|karayche|karaychi|karaych|change|update|address|adress|location|maza|maze|majha|maja|available|online|payment|cash|upi|gpay|service|services|pay|paid|razorpay|google|phonepe|paytm|bhim)$/i;
+  /^(yes|yeah|yep|yup|no|nope|nah|ok|okay|fine|sure|home|hello|hey|thanks|thank|please|wait|good|nice|cool|great|hmm|well|sorry|right|wrong|edit|continue|confirm|accept|correct|previous|actually|random|house|today|tomorrow|morning|anytime|what|why|when|where|which|who|how|welcome|bye|goodbye|namaste|namaskar|haan|ho|kara|nahi|nahin|nahiye|ajun|dilach|dila|karaycha|karayche|karaychi|karaych|change|update|address|adress|location|maza|maze|majha|maja|available|online|payment|cash|upi|gpay|service|services|pay|paid|razorpay|google|phonepe|paytm|bhim|business|interested|learning|learn|company|information|details|product|offer|offers|click|website|whatsapp|message|messages|व्यवसाय)$/i;
+
+const NON_LOCALITY_WORDS = new Set([
+  "business",
+  "व्यवसाय",
+  "interested",
+  "learning",
+  "learn",
+  "company",
+  "information",
+  "details",
+  "product",
+  "offer",
+  "offers",
+  "click",
+  "website",
+  "whatsapp",
+  "message",
+  "messages",
+  "more",
+  "about",
+  "your",
+  "बद्दल",
+  "जाणून",
+  "घ्यायचे",
+  "घ्यायचं",
+  "अधिक",
+  "तुमच्या",
+  "तुमचा",
+  "नमस्कार",
+  "माहिती",
+  "baare",
+  "baddal",
+  "jaanna",
+  "janun",
+]);
+
+/** English or Marathi words that must never be stored as a locality. */
+export function isNonLocalityWord(value: string | null | undefined): boolean {
+  const token = String(value ?? "").trim().toLowerCase();
+  if (!token) return false;
+  const words = token.split(/\s+/).filter(Boolean);
+  if (words.length === 0) return false;
+  return words.every((word) => NON_LOCALITY_WORDS.has(word) || word.length < 3);
+}
 
 export function isConversationalLocationToken(value: string | null | undefined): boolean {
   const token = String(value ?? "").trim();
@@ -312,6 +357,7 @@ export function looksLikeAddressPayload(text: string): boolean {
 
 export function isSpecificArea(value: string | null | undefined): boolean {
   if (isPendingLocationValue(value)) return false;
+  if (isNonLocalityWord(value)) return false;
   const remaining = stripBroadTokens(value as string)
     .replace(/[.,\-]/g, " ")
     .replace(/\s+/g, " ")
@@ -328,7 +374,7 @@ export function isSpecificArea(value: string | null | undefined): boolean {
   ) {
     return false;
   }
-  if (isConversationalLocationToken(remaining)) return false;
+  if (isConversationalLocationToken(remaining) || isNonLocalityWord(remaining)) return false;
   if (/[?]/.test(remaining)) return false;
   if (
     /^(how|what|why|when|where|which|who|are you|i actually|random chatter|please tell)\b/i.test(
@@ -487,7 +533,27 @@ export function extractBuildingName(text: string): string | null {
           !isServiceLikeLocationToken(word),
       );
     candidate = words.slice(0, 4).join(" ");
-    if (candidate.length >= 3 && isSpecificArea(candidate)) {
+    if (
+      candidate.length >= 3 &&
+      !normalizePalgharArea(candidate) &&
+      isSpecificArea(candidate)
+    ) {
+      return withBuildingNumber(prettyArea(candidate), text);
+    }
+  }
+
+  const beforeFlat = value.match(
+    /^([^,\n]{3,60}?)\s*,\s*(?:flat|plat|house|door|plot|shop|office|room|apt|apartment|unit|villa|घर|फ्लॅट|फ्लैट)\b/iu,
+  );
+  if (beforeFlat?.[1]) {
+    const candidate = stripBroadTokens(beforeFlat[1]).replace(/\s+/g, " ").trim();
+    if (
+      candidate.length >= 3 &&
+      !normalizePalgharArea(candidate) &&
+      !isSuspiciousAddressToken(candidate) &&
+      !isServiceLikeLocationToken(candidate) &&
+      isSpecificArea(candidate)
+    ) {
       return withBuildingNumber(prettyArea(candidate), text);
     }
   }
@@ -557,8 +623,7 @@ export function parseAddressComponents(input: {
     : input.buildingName!.trim();
 
   const area =
-    storedArea && !isServiceLikeLocationToken(storedArea) &&
-    (isSpecificArea(storedArea) || normalizePalgharArea(storedArea))
+    storedArea && !isServiceLikeLocationToken(storedArea) && storedArea.length >= 2
       ? normalizePalgharArea(storedArea) ?? prettyArea(storedArea)
       : fromAddress.area && !isServiceLikeLocationToken(fromAddress.area)
         ? normalizePalgharArea(fromAddress.area) ?? fromAddress.area
@@ -575,10 +640,10 @@ export function parseAddressComponents(input: {
     flatNumber: storedFlat ?? extractFlatNumber(combined) ?? extractLooseHouseNumber(combined, { anywhere: true }),
     buildingName:
       storedBuilding &&
-      !isSuspiciousAddressToken(storedBuilding) &&
-      !isServiceLikeLocationToken(storedBuilding)
+      !isServiceLikeLocationToken(storedBuilding) &&
+      storedBuilding.trim().length >= 2
         ? prettyArea(storedBuilding)
-        : extractBuildingName(combined),
+        : extractBuildingName(combined) ?? extractShortBuildingToken(addressLine),
     area,
     city: extractCity(combined),
     state: extractState(combined),
@@ -597,6 +662,31 @@ export function hasBuildingOrPropertyName(addressLine: string | null | undefined
   return Boolean(extractBuildingName(addressLine ?? ""));
 }
 
+const SHORT_BUILDING_STOP = new Set([
+  "at",
+  "in",
+  "of",
+  "on",
+  "or",
+  "to",
+  "no",
+  "ok",
+  "mr",
+  "ms",
+]);
+
+/** A 2-letter building written after the flat, such as "403, Ib, Palghar". */
+export function extractShortBuildingToken(addressLine: string | null | undefined): string | null {
+  if (!addressLine?.trim()) return null;
+  const parts = addressLine.split(",").map((part) => part.trim()).filter(Boolean);
+  if (parts.length < 2 || !/^\d{1,4}[A-Za-z]?$/.test(parts[0] ?? "")) return null;
+  const building = parts[1] ?? "";
+  if (!/^[\p{L}]{2}$/u.test(building)) return null;
+  if (SHORT_BUILDING_STOP.has(building.toLowerCase())) return null;
+  if (normalizePalgharArea(building) || isServiceLikeLocationToken(building)) return null;
+  return building;
+}
+
 export function hasVisitAddressDetails(addressLine: string | null | undefined): boolean {
   if (isPendingLocationValue(addressLine)) return false;
   const value = addressLine!.trim();
@@ -610,8 +700,10 @@ export function hasVisitAddressDetails(addressLine: string | null | undefined): 
   if (isGibberishToken(withoutPin)) return false;
 
   const flat = extractFlatNumber(value);
-  const building = extractBuildingName(value);
-  if (flat && building && !isSuspiciousAddressToken(building)) return true;
+  const building = extractBuildingName(value) ?? extractShortBuildingToken(value);
+  if (flat && building && building.trim().length >= 2 && !isServiceLikeLocationToken(building)) {
+    return true;
+  }
 
   const hasHint = VISIT_HINT.test(value) || PROPERTY_LABEL.test(value) || BUILDING_TAIL.test(value);
   const meaningfulWords = withoutPin
@@ -980,6 +1072,7 @@ export function validateBookingLocation(input: {
   flat_number?: string | null;
   buildingName?: string | null;
   building_name?: string | null;
+  city?: string | null;
 }): LocationValidation {
   const storedArea = isPendingLocationValue(input.area) ? null : input.area!.trim();
   const storedPin = isPendingLocationValue(input.pincode) ? null : input.pincode!.trim();
@@ -1000,12 +1093,22 @@ export function validateBookingLocation(input: {
     addressLine: storedAddress,
     landmark: input.landmark,
     flatNumber: input.flatNumber ?? input.flat_number,
-    buildingName: input.buildingName ?? input.building_name,
+    buildingName:
+      input.buildingName ??
+      input.building_name ??
+      extractShortBuildingToken(storedAddress),
   });
 
   const area = components.area;
   const pincode = components.pincode;
-  const specificArea = isSpecificArea(area);
+  const specificArea =
+    isSpecificArea(area) ||
+    Boolean(
+      area &&
+        area.length >= 2 &&
+        !isBroadLocation(area) &&
+        !isServiceLikeLocationToken(area),
+    );
   const pinCheck = pincode
     ? validateMaharashtraPincode(pincode)
     : { valid: false, reason: "missing" as const };
@@ -1053,9 +1156,18 @@ export function validateBookingLocation(input: {
   } else if (pincode && !isHomigoServiceAreaPincode(pincode)) {
     gaps.push("outside_service_area");
   } else if (specificArea) {
-    const combo = validateAreaAndPincode({ area, pincode });
-    if (combo.reason === "area_mismatch") {
-      gaps.push("pincode_area_mismatch");
+    const serviceCity = normalizePalgharArea(input.city);
+    const localityInsidePalghar =
+      Boolean(serviceCity) &&
+      Boolean(area) &&
+      !normalizePalgharArea(area) &&
+      !isOutsideHomigoLocality(area) &&
+      isHomigoServiceAreaPincode(pincode);
+    if (!localityInsidePalghar) {
+      const combo = validateAreaAndPincode({ area, pincode });
+      if (combo.reason === "area_mismatch") {
+        gaps.push("pincode_area_mismatch");
+      }
     }
   }
 
@@ -1106,6 +1218,7 @@ export function canAssignNearbyWorker(input: {
   flat_number?: string | null;
   buildingName?: string | null;
   building_name?: string | null;
+  city?: string | null;
 }): boolean {
   return validateBookingLocation(input).status === "VALID";
 }

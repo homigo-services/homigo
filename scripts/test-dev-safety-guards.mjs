@@ -126,6 +126,79 @@ async function run() {
   );
 
   setEnv({
+    NODE_ENV: "development",
+    HOMIGO_LIVE_WHATSAPP_TEST: "true",
+    WHATSAPP_MOCK_SEND: "false",
+    SMS_MOCK_SEND: "true",
+    RAZORPAY_MOCK_MODE: "true",
+    HOMIGO_SMS_FALLBACK: "false",
+    SMS_PROVIDER: "none",
+    NEXT_PUBLIC_SUPABASE_URL: LOCAL_SUPABASE,
+  });
+  const live = errorMessage(() => assertNonProductionMocksEnabled());
+  log(
+    "live WhatsApp test allows startup when SMS and Razorpay stay mocked",
+    live.threw === false && messageIsSafe(live.message),
+  );
+
+  setEnv({
+    NODE_ENV: "development",
+    HOMIGO_LIVE_WHATSAPP_TEST: "true",
+    WHATSAPP_MOCK_SEND: "false",
+    SMS_MOCK_SEND: "false",
+    RAZORPAY_MOCK_MODE: "true",
+    SMS_PROVIDER: "none",
+  });
+  const liveSms = errorMessage(() => assertNonProductionMocksEnabled());
+  log(
+    "live WhatsApp test blocks startup when SMS mock is off",
+    liveSms.threw === true && messageIsSafe(liveSms.message),
+  );
+
+  setEnv({
+    NODE_ENV: "development",
+    HOMIGO_LIVE_WHATSAPP_TEST: "true",
+    WHATSAPP_MOCK_SEND: "false",
+    SMS_MOCK_SEND: "true",
+    RAZORPAY_MOCK_MODE: "false",
+    SMS_PROVIDER: "none",
+  });
+  const liveRazorpay = errorMessage(() => assertNonProductionMocksEnabled());
+  log(
+    "live WhatsApp test blocks startup when Razorpay mock is off",
+    liveRazorpay.threw === true && messageIsSafe(liveRazorpay.message),
+  );
+
+  setEnv({
+    NODE_ENV: "development",
+    HOMIGO_LIVE_WHATSAPP_TEST: "true",
+    WHATSAPP_MOCK_SEND: "false",
+    SMS_MOCK_SEND: "true",
+    RAZORPAY_MOCK_MODE: "true",
+    SMS_PROVIDER: "msg91",
+  });
+  const liveMsg91 = errorMessage(() => assertNonProductionMocksEnabled());
+  log(
+    "live WhatsApp test blocks MSG91",
+    liveMsg91.threw === true && messageIsSafe(liveMsg91.message),
+  );
+
+  setEnv({
+    NODE_ENV: "development",
+    HOMIGO_LIVE_WHATSAPP_TEST: "true",
+    WHATSAPP_MOCK_SEND: "false",
+    SMS_MOCK_SEND: "true",
+    RAZORPAY_MOCK_MODE: "true",
+    HOMIGO_SMS_FALLBACK: "true",
+    SMS_PROVIDER: "twilio",
+  });
+  const liveTwilio = errorMessage(() => assertNonProductionMocksEnabled());
+  log(
+    "live WhatsApp test blocks Twilio and SMS fallback",
+    liveTwilio.threw === true && messageIsSafe(liveTwilio.message),
+  );
+
+  setEnv({
     NODE_ENV: "production",
     WHATSAPP_MOCK_SEND: "false",
     SMS_MOCK_SEND: "false",

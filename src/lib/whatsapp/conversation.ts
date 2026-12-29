@@ -14,6 +14,15 @@ import {
   type ConversationContext,
 } from "./conversation-context";
 import { normalizeWhatsAppMobile } from "./parser";
+import { preserveCustomerSession, recordSessionTransition } from "./session-store";
+import {
+  claimWebhookLease,
+  currentWebhookLease,
+  finishWebhookLease,
+  isWebhookRpcMissing,
+  parseRpcObject,
+  WebhookOwnershipLost,
+} from "./webhook-lease";
 
 const TABLE = "whatsapp_conversations";
 
@@ -175,6 +184,29 @@ export async function ensureConversation(
     return existing;
   }
 
+  const lease = currentWebhookLease();
+  if (lease) {
+    if (lease.lost) throw new WebhookOwnershipLost();
+    const fenced = await supabase.rpc("ensure_whatsapp_conversation_as_owner", {
+      p_message_id: lease.messageId,
+      p_token: lease.token,
+      p_mobile: mobile,
+      p_customer_id: customerId,
+      p_language: preferredLanguage,
+      p_context: buildFreshOnboardingContext({ whatsapp_onboarding_started: false }),
+    });
+    if (fenced.error) {
+      if (isWebhookRpcMissing(fenced.error.message)) throw new WebhookOwnershipLost();
+      return { data: null, error: fenced.error.message };
+    }
+    const body = parseRpcObject(fenced.data);
+    if (body?.error === "ownership_lost") throw new WebhookOwnershipLost();
+    if (body?.ok !== true || !body.row || typeof body.row !== "object") {
+      return { data: null, error: String(body?.error ?? "conversation create failed") };
+    }
+    return { data: normalize(body.row as Record<string, unknown>), error: null };
+  }
+
   const now = new Date().toISOString();
   const { data, error } = await supabase
     .from(TABLE)
@@ -215,6 +247,27 @@ export async function updateConversation(
     booking_id?: string | null;
   },
 ): Promise<{ data: WhatsappConversation | null; error: string | null }> {
+  const lease = currentWebhookLease();
+  if (lease?.lost) throw new WebhookOwnershipLost();
+
+  let previousState: string | null = null;
+  let previousCustomerId: string | null = patch.customer_id ?? null;
+  if (patch.state) {
+    try {
+      const current = await supabase
+        .from(TABLE)
+        .select("state, customer_id")
+        .eq("id", conversationId)
+        .maybeSingle();
+      if (current.data) {
+        previousState = String(current.data.state ?? "") || null;
+        previousCustomerId = String(current.data.customer_id ?? previousCustomerId ?? "") || null;
+      }
+    } catch {
+      previousState = null;
+    }
+  }
+
   const payload: Record<string, unknown> = {
     updated_at: new Date().toISOString(),
   };
@@ -235,15 +288,52 @@ export async function updateConversation(
     payload.service_request_id = patch.service_request_id;
   if (patch.booking_id !== undefined) payload.booking_id = patch.booking_id;
 
-  const { data, error } = await supabase
-    .from(TABLE)
-    .update(payload)
-    .eq("id", conversationId)
-    .select("*")
-    .single();
+  let data: Record<string, unknown> | null = null;
+  if (lease) {
+    const fenced = await supabase.rpc("update_whatsapp_conversation_as_owner", {
+      p_message_id: lease.messageId,
+      p_token: lease.token,
+      p_conversation_id: conversationId,
+      p_patch: payload,
+    });
+    if (fenced.error) {
+      if (isWebhookRpcMissing(fenced.error.message)) throw new WebhookOwnershipLost();
+      return { data: null, error: fenced.error.message };
+    }
+    const body = parseRpcObject(fenced.data);
+    if (body?.ok !== true) {
+      if (body?.error === "ownership_lost") throw new WebhookOwnershipLost();
+      return { data: null, error: String(body?.error ?? "conversation update failed") };
+    }
+    data = (body.row ?? null) as Record<string, unknown> | null;
+  } else {
+    const updated = await supabase
+      .from(TABLE)
+      .update(payload)
+      .eq("id", conversationId)
+      .select("*")
+      .single();
+    if (updated.error) return { data: null, error: updated.error.message };
+    data = updated.data as Record<string, unknown>;
+  }
 
-  if (error) {
-    return { data: null, error: error.message };
+  if (!data) {
+    return { data: null, error: "conversation update failed" };
+  }
+
+  if (
+    patch.state &&
+    previousState &&
+    previousCustomerId &&
+    previousState !== patch.state
+  ) {
+    await recordSessionTransition(supabase, {
+      customerId: previousCustomerId,
+      conversationId,
+      fromState: previousState,
+      toState: patch.state,
+      providerMessageId: patch.last_message_id ?? null,
+    });
   }
 
   return {
@@ -296,31 +386,35 @@ export async function resetConversationForNewBooking(
     options?.languageConfirmed ||
     (typeof ctx.language_confirmed_at === "string" &&
       ctx.language_confirmed_at.trim().length > 0);
-
-  if (languageConfirmed) {
-    return updateConversation(supabase, conversation.id, {
-      state: "service_selection",
-      preferred_language: conversation.preferred_language,
-      service_request_id: null,
-      booking_id: null,
-      last_message_id: messageId,
-      last_message_at: new Date().toISOString(),
-      context: buildLanguagePreservingRestartContext(
+  const nextState = languageConfirmed ? "service_selection" : "language_selection";
+  const nextContext = languageConfirmed
+    ? buildLanguagePreservingRestartContext(
         conversation.preferred_language,
         ctx.language_confirmed_at,
-      ),
-    });
-  }
+      )
+    : freshOnboardingContext({
+        language_confirmed_at: ctx.language_confirmed_at,
+      });
+  await preserveCustomerSession(supabase, {
+    customerId: conversation.customer_id,
+    conversationId: conversation.id,
+    bookingId: conversation.booking_id,
+    serviceRequestId: conversation.service_request_id,
+    state: conversation.state,
+    context: ctx,
+    reason: "new_booking",
+    nextState,
+    nextContext,
+  });
 
   return updateConversation(supabase, conversation.id, {
-    state: "language_selection",
+    state: nextState,
+    preferred_language: languageConfirmed ? conversation.preferred_language : undefined,
     service_request_id: null,
     booking_id: null,
     last_message_id: messageId,
     last_message_at: new Date().toISOString(),
-    context: freshOnboardingContext({
-      language_confirmed_at: ctx.language_confirmed_at,
-    }),
+    context: nextContext,
   });
 }
 
@@ -366,6 +460,77 @@ export async function finalizeConversationAfterBookingCompleted(
   });
 }
 
+type WebhookClaim = {
+  claimed: boolean;
+  duplicate: boolean;
+  busy: boolean;
+  pending: boolean;
+  token: string | null;
+  error: string | null;
+};
+
+function claimResult(
+  partial: Partial<WebhookClaim> & Pick<WebhookClaim, "claimed" | "duplicate" | "busy" | "pending">,
+): WebhookClaim {
+  return { error: null, token: null, ...partial };
+}
+
+/**
+ * A failed row can be claimed again with one conditional UPDATE.
+ * A processing row is never taken over by age: the handler that inserted it
+ * may still be sending replies. The other request stays busy.
+ */
+async function reclaimWebhookEvent(
+  supabase: SupabaseClient,
+  messageId: string,
+  now: string,
+  nextStatus: "processing" | "processed",
+): Promise<WebhookClaim> {
+  const failed = await supabase
+    .from("whatsapp_processed_events")
+    .update({ status: nextStatus, error_message: null, processed_at: now })
+    .eq("message_id", messageId)
+    .eq("status", "failed")
+    .select("message_id")
+    .maybeSingle();
+  if (failed.error) {
+    return claimResult({
+      claimed: false,
+      duplicate: false,
+      busy: false,
+      pending: false,
+      error: failed.error.message,
+    });
+  }
+  if (failed.data?.message_id) {
+    return claimResult({
+      claimed: true,
+      duplicate: false,
+      busy: false,
+      pending: nextStatus === "processing",
+    });
+  }
+
+  const existing = await supabase
+    .from("whatsapp_processed_events")
+    .select("status")
+    .eq("message_id", messageId)
+    .maybeSingle();
+  if (existing.error) {
+    return claimResult({
+      claimed: false,
+      duplicate: false,
+      busy: false,
+      pending: false,
+      error: existing.error.message,
+    });
+  }
+  if (String(existing.data?.status ?? "") === "processing") {
+    return claimResult({ claimed: false, duplicate: false, busy: true, pending: false });
+  }
+  return claimResult({ claimed: false, duplicate: true, busy: false, pending: false });
+}
+
 /** Idempotency ledger for inbound webhook events. */
 export async function tryClaimWebhookEvent(
   supabase: SupabaseClient,
@@ -375,52 +540,91 @@ export async function tryClaimWebhookEvent(
     whatsappMobile?: string;
     payloadHash?: string;
   },
-): Promise<{ claimed: boolean; duplicate: boolean; error: string | null }> {
+): Promise<WebhookClaim> {
   if (!input.messageId) {
-    return { claimed: false, duplicate: false, error: "Missing message ID" };
+    return { claimed: false, duplicate: false, busy: false, pending: false, token: null, error: "Missing message ID" };
+  }
+
+  const fenced = await claimWebhookLease(supabase, input);
+  if (fenced.handled) {
+    return {
+      claimed: fenced.claimed,
+      duplicate: fenced.duplicate,
+      busy: fenced.busy,
+      pending: fenced.pending,
+      token: fenced.token,
+      error: fenced.error,
+    };
   }
 
   const now = new Date().toISOString();
-  const { error } = await supabase.from("whatsapp_processed_events").insert({
+  const row = {
     message_id: input.messageId,
     event_type: input.eventType ?? "message",
     whatsapp_mobile: input.whatsappMobile ?? null,
     processed_at: now,
-    status: "processed",
     payload_hash: input.payloadHash ?? null,
-  });
+    error_message: null as string | null,
+  };
 
-  if (error) {
-    if (error.code === "23505") {
-      const { data: reclaimed } = await supabase
-        .from("whatsapp_processed_events")
-        .update({
-          status: "processed",
-          error_message: null,
-          processed_at: now,
-          payload_hash: input.payloadHash ?? null,
-        })
-        .eq("message_id", input.messageId)
-        .eq("status", "failed")
-        .select("message_id")
-        .maybeSingle();
-      if (reclaimed?.message_id) {
-        return { claimed: true, duplicate: false, error: null };
-      }
-      return { claimed: false, duplicate: true, error: null };
-    }
-    return { claimed: false, duplicate: false, error: error.message };
+  const processing = await supabase.from("whatsapp_processed_events").insert({
+    ...row,
+    status: "processing",
+  });
+  const checkRejected =
+    processing.error?.code === "23514" ||
+    /check constraint|status_valid/i.test(processing.error?.message ?? "");
+
+  if (!processing.error) {
+    return { claimed: true, duplicate: false, busy: false, pending: true, token: null, error: null };
   }
 
-  return { claimed: true, duplicate: false, error: null };
+  if (checkRejected) {
+    const legacy = await supabase.from("whatsapp_processed_events").insert({
+      ...row,
+      status: "processed",
+    });
+    if (!legacy.error) {
+      return { claimed: true, duplicate: false, busy: false, pending: false, token: null, error: null };
+    }
+    if (legacy.error.code === "23505") {
+      return reclaimWebhookEvent(supabase, input.messageId, now, "processed");
+    }
+    return { claimed: false, duplicate: false, busy: false, pending: false, token: null, error: legacy.error.message };
+  }
+
+  if (processing.error.code === "23505") {
+    return reclaimWebhookEvent(supabase, input.messageId, now, "processing");
+  }
+
+  return { claimed: false, duplicate: false, busy: false, pending: false, token: null, error: processing.error.message };
+}
+
+export async function markWebhookEventProcessed(
+  supabase: SupabaseClient,
+  messageId: string,
+  token?: string | null,
+): Promise<{ error: string | null }> {
+  if (token) return finishWebhookLease(supabase, messageId, token, "processed");
+  const { error } = await supabase
+    .from("whatsapp_processed_events")
+    .update({
+      status: "processed",
+      error_message: null,
+      processed_at: new Date().toISOString(),
+    })
+    .eq("message_id", messageId);
+  return { error: error?.message ?? null };
 }
 
 export async function markWebhookEventFailed(
   supabase: SupabaseClient,
   messageId: string,
   errorMessage: string,
-): Promise<void> {
-  await supabase
+  token?: string | null,
+): Promise<{ error: string | null }> {
+  if (token) return finishWebhookLease(supabase, messageId, token, "failed", errorMessage);
+  const { error } = await supabase
     .from("whatsapp_processed_events")
     .update({
       status: "failed",
@@ -428,4 +632,5 @@ export async function markWebhookEventFailed(
       processed_at: new Date().toISOString(),
     })
     .eq("message_id", messageId);
+  return { error: error?.message ?? null };
 }

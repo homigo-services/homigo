@@ -1,0 +1,625 @@
+HOMIGO MIGRATION SOURCE REVIEW
+Date: 2026-12-18
+Scope: repository files 017 and 021-030, compared with the latest staging audit.
+This file is a source review. It is not approval to execute any migration.
+No SQL was executed. No project SQL or application file was changed.
+The old webhook stays stopped. PIN 401404 and cash of Rs 1,000 were not changed.
+
+How to read the classifications
+SAFE            The file does not delete or rewrite existing customers, bookings,
+                conversations, offers, or notification rows, and it does not
+                replace a live function that this audit found. It may still be
+                applied only after a separate approval, in the order below.
+NEEDS REVIEW    Part of the file touches an object whose live state was not
+                fully proven, or a statement is safe only inside one transaction.
+UNSAFE          Running the file as written can add or replace a live function
+                whose body was not verified, or can create an overload beside it.
+
+PRESENT in this review means the latest audit already saw that object.
+A present table does not mean the whole migration file ran.
+
+
+1. Audit facts used
+
+PRESENT
+- 017 payment-table columns on booking_online_payments.
+- 021 notification_records.customer_id, notification_records.booking_id,
+  and constraint notification_records_actor_present.
+- complete_booking_after_online_payment exists, with a different signature
+  from 021. Its live body was not verified. The audit did not include the
+  live argument list.
+- 016 index idx_notification_records_idempotency.
+- mark_expired_worker_offers. It is not in the repository.
+- Duplicate offer groups = 0.
+- Duplicate open booking groups = 0, using the corrected check.
+- Notification rows with neither worker nor customer = 0.
+- Processed-event rows outside processing/processed/failed = 0.
+
+MISSING
+- 022 tables and columns, including whatsapp_messages and
+  whatsapp_session_archives.
+- 023 tables and columns, including whatsapp_sessions and
+  whatsapp_session_transitions.
+- 025-030 objects are mostly missing. The audit did not name any 025-030
+  object that is present.
+
+PARTIAL
+- whatsapp_processed_events status check is still the 013 check:
+  processed and failed only. 024 has not finished.
+
+NOT CONFIRMED BY THIS AUDIT
+- worker_login_otps and payment_webhook_events.
+- booking_online_payments.expires_at.
+- RLS state of booking_online_payments.
+- The exact live signature of complete_booking_after_online_payment.
+- Which individual 025-030 objects, if any, are the exceptions inside
+  "mostly missing".
+
+
+2. Operations that do not appear
+
+None of these files contain, at migration time:
+- DELETE FROM
+- TRUNCATE
+- DROP TABLE
+- DROP FUNCTION
+- DROP INDEX
+- INSERT into customers, booking, service-request, whatsapp_conversations,
+  worker_service_offers, or notification_records
+
+026 mentions DROP INDEX only as a rollback comment. That statement is not run.
+
+UPDATE and INSERT appear inside function bodies. They run only when the
+function is called later. They do not run when the migration is applied.
+
+Foreign keys use ON DELETE SET NULL or ON DELETE CASCADE. That affects a
+later delete of a parent row. Applying the migration does not delete the
+parent.
+
+No file names mark_expired_worker_offers. No file drops or replaces it.
+No file recreates idx_notification_records_idempotency.
+
+
+3. Exact dependency order
+
+Do not replay 001-016.
+
+  022 conversation history
+    needs existing customers, booking, whatsapp_conversations, service-request
+  023 conversation sessions
+    needs 022, because it alters whatsapp_messages
+  024 status check
+    needs whatsapp_processed_events, which is already present
+  025 lease and outbox
+    needs the processed-events table; repeats the 024 check
+    must not be run again after 027
+  027 fenced writes
+    needs whatsapp_effect_outbox from 025
+    replaces begin_whatsapp_effect created by 025
+  028 remaining fenced writes
+    runtime needs webhook_owner_ok from 027
+  029 session and customer fence
+    needs 022, otherwise its archive column is skipped
+    needs 023 tables before its rotate function is called
+    replaces insert_whatsapp_session_as_owner created by 028
+  017 only for objects that are still absent
+    payment columns are already present, so the payment CREATE is a no-op
+    021 cannot create its payment function without booking_online_payments
+  021 do not run the function statement
+    notification columns and the actor check are already present
+  030 conversation and notification fence
+    runtime needs webhook_owner_ok from 027
+    customer insert needs notification_records.customer_id and booking_id,
+    which are already present
+    replaces the two functions created by 023
+    must be after 023; 023 must not be run again after 030
+  026 indexes last
+    tables already exist
+    corrected duplicate counts are 0
+    does not depend on 025 to parse, but it should stay last so an index
+    failure cannot interrupt the earlier files
+
+017 is not required before 022, 023, 024, 025, 027, 028, or 029.
+017 is required before the function in 021, because that function declares
+booking_online_payments%ROWTYPE. PostgreSQL resolves that type while creating
+the function. The payment table columns are already present, so that
+prerequisite is met. 021 is still not safe to run as a file.
+
+
+4. File-by-file findings
+
+017_worker_auth_and_payments.sql
+Classification: NEEDS REVIEW
+Statements:
+- CREATE TABLE IF NOT EXISTS worker_login_otps
+- three CREATE INDEX IF NOT EXISTS on that table
+- CREATE TABLE IF NOT EXISTS booking_online_payments
+- three CREATE INDEX IF NOT EXISTS, one of them unique on booking_id
+- CREATE TABLE IF NOT EXISTS payment_webhook_events
+- one CREATE INDEX IF NOT EXISTS
+- COMMENT
+- ALTER TABLE ... ENABLE ROW LEVEL SECURITY on all three tables
+No function. No row rewrite.
+Audit: booking_online_payments columns from this file are present.
+The other two tables were not in the audit. ENABLE ROW LEVEL SECURITY still
+runs even when the table already exists. If RLS is currently off, this turns
+it on and, with no policy in this file, blocks anon and authenticated.
+That is an RLS change. Do not run this file as one script.
+Skip the payment CREATE. Do not recreate indexes that already exist.
+
+021_phase2_customer_notifications_payments.sql
+Classification: UNSAFE as a whole file
+Statements that match objects already present:
+- ALTER notification_records ALTER worker_id DROP NOT NULL
+- ADD COLUMN IF NOT EXISTS customer_id
+- ADD COLUMN IF NOT EXISTS booking_id
+- ADD CONSTRAINT notification_records_actor_present only if that name is absent
+- two partial indexes, CREATE INDEX IF NOT EXISTS
+- COMMENT on notification_records
+The actor check is guarded by IF NOT EXISTS. The audit count of rows with no
+actor is 0, so the check would not fail if it were added again.
+Unknown statement:
+- ADD COLUMN IF NOT EXISTS booking_online_payments.expires_at
+- index idx_booking_online_payments_pending_expires
+The audit did not say whether expires_at is present.
+Unsafe statement:
+- CREATE OR REPLACE FUNCTION complete_booking_after_online_payment(
+    uuid, text, text, integer, text, uuid) RETURNS jsonb
+  LANGUAGE plpgsql SECURITY DEFINER SET search_path = public
+The live function exists with a different signature. PostgreSQL does not
+replace a function when the argument types differ. This statement would add
+a second function with the repository signature and leave the live function
+in place. Supabase RPC lookup can then become ambiguous. The live body was
+not compared. Do not run this statement. Do not drop the live function to
+make the signatures match.
+The function body, if later called, UPDATEs booking, booking_online_payments,
+and service-request. It is not called by the cash path. The only application
+caller is src/lib/payments/upi-payment.ts. Inside the body, a missing amount
+falls back to 990, which is not the Rs 1,000 cash amount. That is another
+reason not to create or replace it in this pass.
+021 does not revoke execute from anon. The file does not grant a new role
+either. Default execute rights were not visible from the repository.
+
+022_conversation_history.sql
+Classification: SAFE for a first apply, after approval
+Audit: these tables and columns are missing.
+Statements:
+- CREATE TABLE IF NOT EXISTS whatsapp_messages
+- four CREATE INDEX IF NOT EXISTS, including a unique index on
+  provider_message_id where it is not null
+- CREATE TABLE IF NOT EXISTS whatsapp_session_archives
+- two CREATE INDEX IF NOT EXISTS
+- ENABLE ROW LEVEL SECURITY on the two new tables
+- COMMENT
+No DROP, no function, no write to existing rows.
+It fails if customers, booking, whatsapp_conversations, or service-request
+is missing. The audit says those tables exist.
+RLS is enabled only on the new empty tables. It does not change RLS on
+booking, customers, or service-request.
+Because the tables are missing, this is a create, not an overwrite.
+
+023_conversation_sessions.sql
+Classification: SAFE after 022, and only before 030
+Audit: these tables and columns are missing.
+Statements:
+- ALTER whatsapp_messages ADD COLUMN IF NOT EXISTS session_id and
+  provider_timestamp
+- DROP CONSTRAINT IF EXISTS whatsapp_messages_status_valid
+- ADD the same status check 022 created
+- CREATE TABLE IF NOT EXISTS whatsapp_sessions
+- DROP CONSTRAINT IF EXISTS whatsapp_messages_session_id_fkey
+- ADD that foreign key
+- four CREATE INDEX IF NOT EXISTS, including one unique active session
+  per customer
+- CREATE TABLE IF NOT EXISTS whatsapp_session_transitions
+- two indexes
+- ENABLE ROW LEVEL SECURITY on the two new tables
+- CREATE OR REPLACE claim_whatsapp_conversation_lock(
+    uuid, text, timestamptz, integer) RETURNS boolean
+  No search_path.
+- CREATE OR REPLACE rotate_whatsapp_session(
+    uuid, uuid, uuid, uuid, text, jsonb, jsonb, text, text, jsonb)
+  RETURNS uuid
+  No search_path.
+- REVOKE both from PUBLIC and GRANT both to service_role, only if that
+  role exists. This does not revoke anon or authenticated.
+Fails immediately if whatsapp_messages does not exist. Run 022 first.
+The two functions are not reported as present. CREATE OR REPLACE therefore
+creates them. If a same-signature function is later found, this file would
+replace its body. Do not run 023 after 030: it would remove the search_path
+that 030 adds. CREATE OR REPLACE keeps existing grants, but the body and
+search_path would go back to this older copy.
+Function bodies UPDATE whatsapp_conversations and INSERT or UPDATE
+whatsapp_sessions only when called.
+
+024_webhook_processing_status.sql
+Classification: SAFE only as one transaction, after approval
+Statements:
+- DROP CONSTRAINT IF EXISTS whatsapp_processed_events_status_valid
+- ADD CONSTRAINT allowing processing, processed, and failed
+No row update. No function.
+Audit: the current check is partial, and zero rows sit outside the new list.
+The new check accepts every current row.
+Risk: the file has no BEGIN/COMMIT. If the DROP commits and the ADD fails,
+the table is left without this check. Run both statements in one transaction.
+025 repeats this same drop and add. Running 024 first is still required so
+the check is correct even if 025 stops later.
+This replaces a constraint. It does not replace data.
+
+025_webhook_claim_lease.sql
+Classification: SAFE if its functions and outbox are still missing, after 024
+and before 027
+Statements:
+- ADD COLUMN IF NOT EXISTS claim_token and lease_expires_at
+- DROP and ADD the same status check as 024
+- CREATE INDEX IF NOT EXISTS idx_whatsapp_processed_events_lease
+- CREATE TABLE IF NOT EXISTS whatsapp_effect_outbox
+- ENABLE ROW LEVEL SECURITY on that new table
+- CREATE OR REPLACE:
+    claim_whatsapp_webhook_event(text, text, timestamptz, integer, text, text, text)
+      RETURNS jsonb
+    renew_whatsapp_webhook_lease(text, text, timestamptz, integer)
+      RETURNS boolean
+    finish_whatsapp_webhook_event(text, text, text, text) RETURNS boolean
+    begin_whatsapp_effect(text, text, text, text, text) RETURNS jsonb
+    finish_whatsapp_effect(text, text, text, text) RETURNS boolean
+  All set search_path = public.
+- REVOKE those five from PUBLIC, anon, and authenticated
+- GRANT them to service_role
+The claim function accepts p_now and then ignores it. Expiry uses
+clock_timestamp(). That matches the application, which still sends p_now.
+begin_whatsapp_effect in this file does not check webhook ownership.
+027 replaces that function with a version that does.
+Do not run 025 after 027. That would put the unfenced begin function back.
+No existing business rows are updated by the migration itself.
+Audit says these objects are mostly missing. If any of the five functions is
+in the unnamed exception, stop. A same signature would be replaced.
+
+026_offer_booking_idempotency_indexes.sql
+Classification: SAFE on the corrected counts, last, after approval
+Statements:
+- CREATE UNIQUE INDEX idx_worker_offers_one_per_batch_worker
+  on worker_service_offers (service_request_id, worker_id, batch_number)
+  only if that index name is absent
+- CREATE UNIQUE INDEX idx_booking_one_open_service_request
+  on booking (sevice_request_id)
+  WHERE booking_status IS DISTINCT FROM 'cancelled'
+  only if that index name is absent
+No delete. No function. Does not mention the 016 idempotency index.
+The comment query groups booking by sevice_request_id and booking_status.
+That query can hide two open rows that have different statuses. Do not use it.
+The index itself does not group by status. The corrected audit count, grouped
+only by sevice_request_id for non-cancelled rows, is 0. The offer count is 0.
+Those are the counts that match the indexes.
+Multiple NULL sevice_request_id values do not conflict. The corrected count
+already excluded nulls.
+If a duplicate appears before the file is applied, index creation fails and
+does not delete the rows. Do not drop 025 to retry it.
+Index creation locks the table for the build. It does not rewrite rows.
+The file says "apply after 025". The SQL itself only needs the two tables,
+which exist. Keep it last anyway.
+
+027_webhook_fenced_writes.sql
+Classification: SAFE after 025, if each function below is still missing
+Statements:
+- ALTER whatsapp_effect_outbox ADD COLUMN IF NOT EXISTS
+  provider_status, reconciliation_note, reconciled_at
+  This fails if 025 has not created the outbox.
+- ADD COLUMN IF NOT EXISTS service-request.inbound_message_id
+- CREATE UNIQUE INDEX idx_service_request_inbound_message
+  on inbound_message_id WHERE NOT NULL, if that index name is absent
+  Existing service requests stay null. The index does not rewrite them.
+- CREATE OR REPLACE, all search_path = public:
+    webhook_owner_ok(text, text) RETURNS boolean
+    begin_whatsapp_effect(text, text, text, text, text) RETURNS jsonb
+    note_whatsapp_effect_accepted(text, text, text) RETURNS boolean
+    apply_whatsapp_effect_delivery(text, text) RETURNS boolean
+    reconcile_whatsapp_effect(text, text, text, text) RETURNS boolean
+    update_whatsapp_conversation_as_owner(text, text, uuid, jsonb) RETURNS jsonb
+    create_service_request_as_owner(text, text, uuid, jsonb) RETURNS jsonb
+    insert_worker_offer_as_owner(
+      text, text, uuid, uuid, integer, timestamptz, text) RETURNS jsonb
+- REVOKE those functions, plus the five 025 functions, from PUBLIC, anon,
+  and authenticated. GRANT them to service_role.
+begin_whatsapp_effect here is the replacement of the 025 function. It calls
+webhook_owner_ok when the inbound id is set and the token is not the literal
+notification. Same argument list as 025, so this is a real replace, not an
+overload. That replace is intended, and only safe because 025 is applied in
+the same stopped window before any webhook runs.
+begin_whatsapp_effect uses whatsapp_effect_outbox%ROWTYPE, so the outbox must
+exist before this file runs.
+No migration-time write to existing service requests except the nullable
+column add.
+
+028_webhook_remaining_fenced_writes.sql
+Classification: SAFE after 027, if these functions are missing
+Statements are CREATE OR REPLACE plus the same revoke and grant pattern.
+No table change. No migration-time data write.
+Functions, all search_path = public, all return jsonb:
+- append_whatsapp_message_as_owner(text, text, jsonb)
+- insert_session_transition_as_owner(text, text, uuid, uuid, text, text, text)
+- update_service_request_as_owner(text, text, uuid, jsonb)
+- update_customer_as_owner(text, text, uuid, jsonb)
+- insert_whatsapp_session_as_owner(text, text, jsonb)
+- update_booking_status_as_owner(text, text, uuid, text, text, uuid)
+- cancel_pending_offers_as_owner(text, text, uuid)
+- update_worker_availability_as_owner(text, text, uuid, boolean)
+They call webhook_owner_ok when invoked. Creating them does not require the
+history tables. Calling them before 022 and 023 returns an error or the
+function's unavailable result. Apply 022 and 023 before this code is used.
+029 replaces insert_whatsapp_session_as_owner. Do not stop between 028 and 029
+and then start the webhook.
+
+029_webhook_session_customer_fence.sql
+Classification: SAFE only after 022, 023, 027, and 028
+Statements:
+- If whatsapp_session_archives exists, ADD COLUMN inbound_message_id and
+  CREATE UNIQUE INDEX idx_whatsapp_session_archives_inbound WHERE NOT NULL.
+  If 022 has not been applied, this block does nothing and does not fail.
+  Running 029 again is then required after 022. Do not rely on a run that
+  happened while the archive table was absent.
+- CREATE OR REPLACE, search_path = public:
+    upsert_customer_from_whatsapp_as_owner(text, text, text) RETURNS jsonb
+    update_customer_language_as_owner(text, text, uuid, text) RETURNS jsonb
+    archive_whatsapp_session_as_owner(text, text, jsonb) RETURNS jsonb
+    insert_whatsapp_session_as_owner(text, text, jsonb) RETURNS jsonb
+    rotate_and_archive_whatsapp_session_as_owner(
+      text, text, uuid, uuid, uuid, uuid, text, jsonb, jsonb, text, text, jsonb, text)
+      RETURNS jsonb
+- REVOKE those five from PUBLIC, anon, and authenticated. GRANT service_role.
+insert_whatsapp_session_as_owner has the same arguments as 028 and a different
+body. 029 returns the existing active session instead of opening another one.
+That replace is intended immediately after 028, before the webhook starts.
+The customer function updates an existing customer only for the WhatsApp
+verified flag. It does not run during the migration.
+
+030_conversation_notification_fence.sql
+Classification: SAFE after 023, 027, and 029, before any use of the webhook
+Statements:
+- CREATE OR REPLACE ensure_whatsapp_conversation_as_owner(
+    text, text, text, uuid, text, jsonb) RETURNS jsonb
+- CREATE OR REPLACE upsert_worker_notification_as_owner(
+    text, text, uuid, uuid, text, text, text, text, text, boolean) RETURNS jsonb
+- CREATE OR REPLACE upsert_customer_notification_as_owner(
+    text, text, uuid, uuid, uuid, text, text, text, text, text, text, boolean)
+    RETURNS jsonb
+- CREATE OR REPLACE claim_whatsapp_conversation_lock(
+    uuid, text, timestamptz, integer) RETURNS boolean
+- CREATE OR REPLACE rotate_whatsapp_session(
+    uuid, uuid, uuid, uuid, text, jsonb, jsonb, text, text, jsonb) RETURNS uuid
+- REVOKE all five from PUBLIC, anon, and authenticated. GRANT service_role.
+All five set search_path = public.
+The lock and rotate signatures match 023. The SQL in their bodies matches 023:
+the lock still compares expiry with p_now, and rotate still uses now() for
+closed_at, updated_at, and last_transition_at. 030 adds search_path and the
+anon and authenticated revoke. This is the intended hardening, not a behavior
+change to session data.
+These two functions were not reported as present. 023 creates them, then 030
+replaces them in the same stopped window. Do not run 023 again afterward.
+The three new functions were reported missing. They are creates, not
+replacements of a live function.
+Worker and customer notification writes preserve a real sent row inside the
+function. That logic runs only on a later call. The migration inserts nothing.
+The customer insert writes customer_id and booking_id. Those columns are
+already present. It does not require the unsafe 021 function.
+webhook_owner_ok is required when a leased call runs. 027 must already exist.
+
+
+5. Function replacement risks
+
+Do not replace
+- complete_booking_after_online_payment. Live signature differs. Body unknown.
+  021 would add an overload or, if someone drops the live function first,
+  replace an unverified payment function. Do neither.
+- mark_expired_worker_offers. Live only. No repository definition.
+
+Intended replace, only in the stopped window, and only in this order
+- 025 begin_whatsapp_effect is replaced by 027. Same arguments. 027 adds the
+  ownership check. Do not run 025 afterward.
+- 028 insert_whatsapp_session_as_owner is replaced by 029. Same arguments.
+  029 keeps one active session. Do not use the webhook between these files.
+- 023 claim_whatsapp_conversation_lock and rotate_whatsapp_session are
+  replaced by 030. Same arguments and the same body, plus search_path and
+  broader revoke. Do not run 023 afterward.
+
+Create only when the audit object is missing
+- Every other function in 025, 027, 028, 029, and 030.
+If any same-signature function is found before apply, stop. The body was not
+compared.
+
+Constraint replace
+- 024 and 025 drop and recreate whatsapp_processed_events_status_valid.
+  Current rows fit. No row is updated.
+- 023 drops and recreates whatsapp_messages_status_valid after 022 creates
+  that empty table.
+
+Index creation, not replacement
+- 026 creates two indexes only when the names are absent.
+- 027 and 029 create unique indexes on new nullable columns.
+- 017 and 021 use CREATE INDEX IF NOT EXISTS. Do not drop the 016
+  idempotency index to recreate it. These files do not target that name.
+
+RLS
+- 017 enables RLS on three tables. The payment table already exists, so this
+  can change an existing table. Do not run 017 as a whole file.
+- 022, 023, and 025 enable RLS only on tables the audit says are missing.
+  That does not change booking, customers, or service-request.
+
+
+6. RPC argument comparison
+
+Repository signatures below match the application calls. No call site uses a
+different argument list. complete_booking_after_online_payment matches the
+repository and the UPI caller. It does not match the unverified live function.
+
+025 and 027, called from src/lib/whatsapp/webhook-lease.ts
+- claim_whatsapp_webhook_event
+  p_message_id, p_token, p_now, p_lease_seconds, p_event_type, p_mobile,
+  p_payload_hash
+- renew_whatsapp_webhook_lease
+  p_message_id, p_token, p_now, p_lease_seconds
+- finish_whatsapp_webhook_event
+  p_message_id, p_token, p_status, p_error
+- begin_whatsapp_effect
+  p_key, p_kind, p_inbound, p_token, p_record_id
+- finish_whatsapp_effect
+  p_key, p_token, p_status, p_provider_message_id
+
+027
+- note_whatsapp_effect_accepted(p_key, p_token, p_provider_message_id)
+  src/lib/whatsapp/client.ts
+  src/lib/customers/notify.ts
+  src/lib/workers/notify-offer.ts
+- apply_whatsapp_effect_delivery(p_provider_message_id, p_status)
+  src/lib/whatsapp/apply-delivery-status.ts
+- reconcile_whatsapp_effect has no application caller. It is manual SQL.
+- update_whatsapp_conversation_as_owner
+  p_message_id, p_token, p_conversation_id, p_patch
+  src/lib/whatsapp/conversation.ts
+- create_service_request_as_owner
+  p_message_id, p_token, p_record_id, p_payload
+  src/lib/service-requests/queries.ts sends p_record_id null
+- insert_worker_offer_as_owner
+  p_message_id, p_token, p_service_request_id, p_worker_id, p_batch_number,
+  p_expires_at, p_accept_token_hash
+  src/lib/workers/offers.ts
+
+028
+- append_whatsapp_message_as_owner(p_message_id, p_token, p_row)
+  src/lib/whatsapp/message-log.ts
+- insert_session_transition_as_owner
+  p_message_id, p_token, p_customer_id, p_conversation_id, p_from_state,
+  p_to_state, p_provider_message_id
+  src/lib/whatsapp/session-store.ts
+- update_service_request_as_owner
+  p_message_id, p_token, p_service_request_id, p_patch
+  src/lib/service-requests/queries.ts
+- update_customer_as_owner(p_message_id, p_token, p_customer_id, p_patch)
+  src/lib/whatsapp/booking-flow.ts
+- update_booking_status_as_owner
+  p_message_id, p_token, p_booking_id, p_status, p_cancel_reason, p_customer_id
+  src/lib/bookings/queries.ts
+- cancel_pending_offers_as_owner(p_message_id, p_token, p_service_request_id)
+  src/lib/workers/matching.ts
+- update_worker_availability_as_owner
+  p_message_id, p_token, p_worker_id, p_available
+  src/lib/whatsapp/booking-flow.ts
+
+029
+- upsert_customer_from_whatsapp_as_owner(p_message_id, p_token, p_mobile)
+  src/lib/whatsapp/customer.ts
+- update_customer_language_as_owner
+  p_message_id, p_token, p_customer_id, p_language
+  src/lib/whatsapp/handler.ts
+- archive_whatsapp_session_as_owner(p_message_id, p_token, p_row)
+  src/lib/whatsapp/message-log.ts
+- insert_whatsapp_session_as_owner(p_message_id, p_token, p_row)
+  src/lib/whatsapp/session-store.ts
+  029 is the body the application expects. 028's earlier body is replaced.
+- rotate_and_archive_whatsapp_session_as_owner
+  p_message_id, p_token, p_customer_id, p_conversation_id, p_booking_id,
+  p_service_request_id, p_previous_state, p_previous_context, p_snapshot,
+  p_closed_status, p_new_state, p_new_context, p_reason
+  src/lib/whatsapp/session-store.ts
+
+023 created, 030 hardened
+- claim_whatsapp_conversation_lock
+  p_conversation_id, p_lock_id, p_now, p_ttl_seconds
+  src/lib/whatsapp/conversation-lock.ts
+- rotate_whatsapp_session
+  p_customer_id, p_conversation_id, p_booking_id, p_service_request_id,
+  p_previous_state, p_previous_context, p_snapshot, p_closed_status,
+  p_new_state, p_new_context
+  src/lib/whatsapp/session-store.ts
+  This caller is the path used when there is no webhook lease.
+
+030
+- ensure_whatsapp_conversation_as_owner
+  p_message_id, p_token, p_mobile, p_customer_id, p_language, p_context
+  src/lib/whatsapp/conversation.ts
+- upsert_worker_notification_as_owner
+  p_message_id, p_token, p_offer_id, p_worker_id, p_channel,
+  p_idempotency_key, p_status, p_provider_message_id, p_error_message, p_mocked
+  src/lib/workers/notify-offer.ts
+- upsert_customer_notification_as_owner
+  p_message_id, p_token, p_booking_id, p_customer_id, p_worker_id, p_channel,
+  p_notification_type, p_idempotency_key, p_status, p_provider_message_id,
+  p_error_message, p_mocked
+  src/lib/customers/notify.ts
+
+021, UPI caller only
+- complete_booking_after_online_payment
+  p_booking_id, p_provider_payment_id, p_webhook_event_id, p_amount_paise,
+  p_currency, p_customer_id
+  src/lib/payments/upi-payment.ts
+  Repository and this caller agree. The live database function does not.
+  Cash completion does not call it.
+
+
+7. What can be skipped
+
+Skip these statements because the audit already found the objects:
+- 017 CREATE TABLE and indexes for booking_online_payments only.
+- 021 notification_records column adds, worker_id DROP NOT NULL, and the
+  actor constraint. The constraint block already skips an existing name.
+- 016 idempotency index. It is not in these files. Do not rebuild it.
+- Any 026 index whose exact name and definition are already present.
+  The audit did not say those two 026 names are present, so 026 itself is
+  not skipped.
+
+Do not skip 022, 023, 024, or the missing 025-030 objects.
+Do not skip 021's function by running the rest of 021 blindly. Split that
+decision: the notification statements are already satisfied; the function
+statement is unsafe; expires_at is still unknown.
+
+
+8. Failures that do not delete data
+
+- 023 fails at the first statement if 022 was not applied.
+- 027 fails at the outbox ALTER if 025 was not applied.
+- 021's function creation fails if booking_online_payments is missing.
+  That table's columns are present, so this particular failure is not expected.
+- 021's function statement does not remove the live function when the
+  signature differs. The failure mode is an extra overload, not a dropped
+  function.
+- 024 or 025 ADD CONSTRAINT fails only if a row has another status.
+  The audit count is 0. A failed ADD after a committed DROP is the
+  transaction risk in section 4.
+- 026 fails if a duplicate group exists at apply time. Current corrected
+  counts are 0. Failure leaves the rows in place.
+- 029 silently skips the archive column if 022 is not applied yet.
+- A function that uses %ROWTYPE fails at create time if its table is absent.
+  That applies to complete_booking_after_online_payment and to
+  begin_whatsapp_effect in both 025 and 027.
+
+
+9. Information the repository cannot answer
+
+- The live argument list and return type of complete_booking_after_online_payment.
+- The live function body.
+- Whether expires_at and idx_booking_online_payments_pending_expires exist.
+- Whether worker_login_otps and payment_webhook_events exist.
+- Whether RLS is already enabled on booking_online_payments.
+- Which 025-030 objects are the exceptions inside "mostly missing".
+- Whether claim_whatsapp_conversation_lock or rotate_whatsapp_session already
+  exist under any signature. The audit did not name them as present.
+- Grants currently held by the live payment function.
+- There is still no schema_migrations history. File order cannot be proven
+  from the database catalog.
+
+
+10. Decision
+
+This source review is complete. It does not authorize execution.
+
+Do not apply 017 as one file.
+Do not apply the function statement in 021.
+Do not drop or edit mark_expired_worker_offers.
+Do not recreate the 016 idempotency index.
+Do not use the booking query printed in the 026 comment.
+Do not start the new webhook.
+
+The remaining files can be considered for a later approval only in the
+order in section 3, with the old webhook still stopped, and only where the
+audit says the object is missing. 024 must be one transaction. 025 must not
+be repeated after 027. 023 must not be repeated after 030.

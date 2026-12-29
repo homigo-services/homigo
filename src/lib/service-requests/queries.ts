@@ -1,6 +1,12 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { ServiceRequest, ServiceRequestStatus } from "./types";
 import type { Customer } from "@/lib/customers/types";
+import {
+  currentWebhookLease,
+  isWebhookRpcMissing,
+  parseRpcObject,
+  WebhookOwnershipLost,
+} from "@/lib/whatsapp/webhook-lease";
 
 const TABLE = "service-request";
 
@@ -27,6 +33,7 @@ export type ServiceRequestUpdateInput = Partial<ServiceRequestCreateInput>;
 export interface ServiceRequestListOptions {
   status?: string;
   search?: string;
+  customerId?: string;
   limit?: number;
 }
 
@@ -49,6 +56,10 @@ export async function listServiceRequests(
 
   if (options.status && options.status !== "all") {
     query = query.eq("status", options.status);
+  }
+
+  if (options.customerId) {
+    query = query.eq("customer_id", options.customerId);
   }
 
   if (options.search?.trim()) {
@@ -174,6 +185,31 @@ export async function createServiceRequest(
     rate_card_accepted: input.rate_card_accepted ?? false,
   };
 
+  const lease = currentWebhookLease();
+  if (lease) {
+    if (lease.lost) throw new WebhookOwnershipLost();
+    const fenced = await supabase.rpc("create_service_request_as_owner", {
+      p_message_id: lease.messageId,
+      p_token: lease.token,
+      p_record_id: null,
+      p_payload: payload,
+    });
+    if (fenced.error) {
+      if (isWebhookRpcMissing(fenced.error.message)) throw new WebhookOwnershipLost();
+      return { data: null, error: fenced.error.message };
+    }
+    const body = parseRpcObject(fenced.data);
+    if (body?.ok !== true) {
+      if (body?.error === "ownership_lost") throw new WebhookOwnershipLost();
+      return { data: null, error: String(body?.error ?? "service request create failed") };
+    }
+    const row = body.row;
+    if (!row || typeof row !== "object") {
+      return { data: null, error: "service request create failed" };
+    }
+    return { data: normalize(row as Record<string, unknown>), error: null };
+  }
+
   const { data, error } = await supabase
     .from(TABLE)
     .insert(payload)
@@ -190,11 +226,41 @@ export async function createServiceRequest(
   };
 }
 
+async function updateServiceRequestAsOwner(
+  supabase: SupabaseClient,
+  id: string,
+  patch: Record<string, unknown>,
+): Promise<{ data: ServiceRequest | null; error: string | null } | null> {
+  const lease = currentWebhookLease();
+  if (!lease) return null;
+  if (lease.lost) throw new WebhookOwnershipLost();
+  const fenced = await supabase.rpc("update_service_request_as_owner", {
+    p_message_id: lease.messageId,
+    p_token: lease.token,
+    p_service_request_id: id,
+    p_patch: patch,
+  });
+  if (fenced.error) {
+    if (isWebhookRpcMissing(fenced.error.message)) throw new WebhookOwnershipLost();
+    return { data: null, error: fenced.error.message };
+  }
+  const body = parseRpcObject(fenced.data);
+  if (body?.ok !== true) {
+    if (body?.error === "ownership_lost") throw new WebhookOwnershipLost();
+    return { data: null, error: String(body?.error ?? "service request update failed") };
+  }
+  const row = body.row;
+  if (!row || typeof row !== "object") return { data: null, error: "service request update failed" };
+  return { data: normalize(row as Record<string, unknown>), error: null };
+}
+
 export async function updateServiceRequestStatus(
   supabase: SupabaseClient,
   id: string,
   status: ServiceRequestStatus,
 ): Promise<{ data: ServiceRequest | null; error: string | null }> {
+  const fenced = await updateServiceRequestAsOwner(supabase, id, { status });
+  if (fenced) return fenced;
   const { data, error } = await supabase
     .from(TABLE)
     .update({ status })
@@ -217,6 +283,8 @@ export async function updateRateCardSent(
   id: string,
   sent: boolean,
 ): Promise<{ data: ServiceRequest | null; error: string | null }> {
+  const fenced = await updateServiceRequestAsOwner(supabase, id, { rate_card_sent: sent });
+  if (fenced) return fenced;
   const { data, error } = await supabase
     .from(TABLE)
     .update({ rate_card_sent: sent })
@@ -239,6 +307,8 @@ export async function updateRateCardAccepted(
   id: string,
   accepted: boolean,
 ): Promise<{ data: ServiceRequest | null; error: string | null }> {
+  const fenced = await updateServiceRequestAsOwner(supabase, id, { rate_card_accepted: accepted });
+  if (fenced) return fenced;
   const { data, error } = await supabase
     .from(TABLE)
     .update({ rate_card_accepted: accepted })
@@ -278,6 +348,9 @@ export async function updateServiceRequestDetails(
   if (Object.keys(payload).length === 0) {
     return { data: null, error: null };
   }
+
+  const fenced = await updateServiceRequestAsOwner(supabase, id, payload);
+  if (fenced) return fenced;
 
   const { data, error } = await supabase
     .from(TABLE)

@@ -4,6 +4,7 @@ import {
   requireAdminApiAccess,
 } from "@/lib/workers/api-auth";
 import { dedupeServices } from "@/lib/workers/helpers";
+import { withSignedWorkerMedia } from "@/lib/workers/document-upload-server";
 import {
   fetchWorkerByIdWithRelations,
   syncWorkerServices,
@@ -57,7 +58,7 @@ export async function PUT(request: Request, context: RouteContext) {
     return NextResponse.json({
       success: true,
       message: "Services updated",
-      worker: data,
+      worker: await withSignedWorkerMedia(supabase, data),
     });
   } catch {
     return NextResponse.json(

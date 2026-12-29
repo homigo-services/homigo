@@ -3,6 +3,8 @@
  */
 
 import { extractBookingIntent } from "../src/lib/whatsapp/intent-extract.ts";
+import { parseWhatsAppWebhook } from "../src/lib/whatsapp/parser.ts";
+import { isDelayedInboundText } from "../src/lib/whatsapp/conversation-inactivity.ts";
 import { classifyCustomerIntent, looksLikeChangeAddress } from "../src/lib/whatsapp/booking-intent.ts";
 import {
   currentLocationFromParts,
@@ -475,6 +477,159 @@ function run() {
   log(
     "OOS copy is not used for missing-PIN Palghar",
     !SERVICE_AREA_UNAVAILABLE.mr.includes("401404"),
+  );
+
+  const pinFirst = currentLocationFromParts({ pincode: "401404" });
+  const afterArea = mergeFrom("Palghar", pinFirst, {
+    state: "address_collection",
+    collectingField: "area",
+  });
+  const afterVisit = mergeFrom("Indiabulls, Flat 403", afterArea.result.current, {
+    state: "address_collection",
+    collectingField: "address_line",
+  });
+  log(
+    "PIN first, then Palghar, then flat and building keeps 401404",
+    pinFirst.pincode === "401404" &&
+      !pinFirst.area &&
+      afterArea.result.current.area === "Palghar" &&
+      afterArea.result.current.pincode === "401404" &&
+      afterArea.result.persist.pincode === "401404" &&
+      !afterArea.result.clearedFields.includes("pincode") &&
+      afterArea.result.askFor === "address_line" &&
+      afterVisit.result.current.pincode === "401404" &&
+      afterVisit.result.current.area === "Palghar" &&
+      afterVisit.result.current.flatNumber === "403" &&
+      /indiabulls/i.test(String(afterVisit.result.current.buildingName ?? "")) &&
+      afterVisit.result.askFor !== "pincode" &&
+      !afterVisit.result.clearedFields.includes("pincode"),
+    JSON.stringify({
+      afterArea: afterArea.result.current,
+      areaExtract: afterArea.extracted,
+      afterVisit: afterVisit.result.current,
+      visitExtract: afterVisit.extracted,
+      askFor: afterVisit.result.askFor,
+    }),
+  );
+
+  const areaFirst = mergeFrom("पालघर", currentLocationFromParts({}), {
+    state: "address_collection",
+    collectingField: "area",
+  });
+  const areaThenPin = mergeFrom("401404", areaFirst.result.current, {
+    state: "pincode_collection",
+    collectingField: "pincode",
+  });
+  const areaThenVisit = mergeFrom("flat 403 indiabulls", areaThenPin.result.current, {
+    state: "address_collection",
+    collectingField: "address_line",
+  });
+  log(
+    "area first, then PIN, then visit details keeps 401404",
+    areaFirst.result.current.area === "Palghar" &&
+      !areaFirst.result.current.pincode &&
+      areaThenPin.result.current.pincode === "401404" &&
+      areaThenVisit.result.current.pincode === "401404" &&
+      areaThenVisit.result.current.flatNumber === "403" &&
+      /indiabulls/i.test(String(areaThenVisit.result.current.buildingName ?? "")),
+    JSON.stringify({
+      area: areaFirst.result.current,
+      pin: areaThenPin.result.current,
+      visit: areaThenVisit.result.current,
+      visitExtract: areaThenVisit.extracted,
+    }),
+  );
+
+  const oneMessage = mergeFrom(
+    "Indiabulls Greens, Flat 403, Palghar 401404",
+    currentLocationFromParts({}),
+    { state: "address_collection", collectingField: "address_line" },
+  );
+  log(
+    "full address and PIN in one message stays Palghar 401404",
+    oneMessage.result.current.area === "Palghar" &&
+      oneMessage.result.current.pincode === "401404" &&
+      oneMessage.result.current.flatNumber === "403" &&
+      /indiabulls/i.test(String(oneMessage.result.current.buildingName ?? "")) &&
+      oneMessage.result.persist.pincode !== null,
+    JSON.stringify(oneMessage.result.current),
+  );
+
+  const correctedPin = mergeFrom("PIN is 401201", afterVisit.result.current, {
+    state: "address_collection",
+    collectingField: "address_line",
+  });
+  log(
+    "explicit PIN correction replaces 401404",
+    correctedPin.result.current.pincode === "401201" &&
+      correctedPin.result.current.pincode !== "401404" &&
+      correctedPin.result.replacedFields.includes("pincode"),
+    JSON.stringify(correctedPin.result.current),
+  );
+
+  const alreadySent = mergeFrom("Dila ahe pincode", afterVisit.result.current, {
+    state: "address_collection",
+    collectingField: "address_line",
+  });
+  const alreadySentMr = mergeFrom("पिनकोड दिला आहे", afterVisit.result.current);
+  const alreadySentHi = mergeFrom("maine pincode de diya", afterVisit.result.current);
+  log(
+    "already-sent PIN phrases do not ask for or clear 401404",
+    alreadySent.result.changed === false &&
+      alreadySent.result.current.pincode === "401404" &&
+      alreadySentMr.result.current.pincode === "401404" &&
+      alreadySentHi.result.current.pincode === "401404" &&
+      alreadySent.result.askFor == null,
+  );
+
+  const savedBooking = afterVisit.result.current;
+  const lateIcebreaker = {
+    object: "whatsapp_business_account",
+    entry: [
+      {
+        changes: [
+          {
+            field: "messages",
+            value: {
+              messaging_product: "whatsapp",
+              messages: [
+                {
+                  from: "910000000000",
+                  id: "wamid.TEST_PIN_SEQUENCE",
+                  timestamp: "1797359745",
+                  type: "text",
+                  text: { body: "Hello! I am interested in learning more about your business." },
+                },
+              ],
+            },
+          },
+        ],
+      },
+    ],
+  };
+  const lateParsed = parseWhatsAppWebhook(lateIcebreaker).messages[0];
+  const duplicateParsed = parseWhatsAppWebhook(lateIcebreaker).messages[0];
+  const lateExtracted = extractBookingIntent(lateParsed.textBody, {
+    state: "address_collection",
+    collectingField: "address_line",
+    knownArea: savedBooking.area,
+    knownPincode: savedBooking.pincode,
+  });
+  const lateMerged = mergeCurrentLocation({
+    current: savedBooking,
+    incoming: lateExtracted,
+    text: lateParsed.textBody,
+    isCorrection: false,
+  });
+  log(
+    "duplicate and delayed webhook does not clear the saved PIN",
+    lateParsed.messageId === duplicateParsed.messageId &&
+      isDelayedInboundText(lateParsed.timestamp, new Date(1797430254 * 1000)) &&
+      !isDelayedInboundText(String(Math.floor(Date.now() / 1000)), new Date(Date.now() - 5000)) &&
+      lateMerged.current.pincode === "401404" &&
+      lateMerged.current.area === "Palghar" &&
+      lateMerged.changed === false,
+    JSON.stringify({ id: lateParsed.messageId, pin: lateMerged.current.pincode }),
   );
 
   console.log(`\n${passCount}/${tests.length} location-correction tests passed`);

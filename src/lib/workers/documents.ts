@@ -310,6 +310,9 @@ export function getDocumentUrlFromWorker(
 export function getDocumentVerificationStatus(
   document: WorkerDocument | null,
 ): DocumentVerificationStatus {
+  if (document?.preview_unavailable) {
+    return document.verification_status ?? "pending_review";
+  }
   if (!document?.file_url?.trim()) return "not_uploaded";
   return document.verification_status ?? "pending_review";
 }
@@ -327,13 +330,15 @@ export function getWorkerDocumentSlots(worker: Worker): WorkerDocumentSlot[] {
     const url =
       document?.file_url?.trim() ||
       getDocumentUrlFromWorker(worker, documentType);
+    const previewUnavailable = Boolean(document?.preview_unavailable) && !url;
 
     return {
       documentType,
       label: WORKER_DOCUMENT_LABELS[documentType] ?? documentType,
       document,
-      url,
-      verificationStatus: url
+      url: url || null,
+      previewUnavailable,
+      verificationStatus: url || previewUnavailable
         ? getDocumentVerificationStatus(document)
         : "not_uploaded",
       rejectionReason: document?.rejection_reason ?? null,

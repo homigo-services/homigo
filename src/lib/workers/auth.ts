@@ -18,8 +18,10 @@ import {
   type SessionExpiryReason,
 } from "@/lib/auth/session-policy";
 import { hashSessionToken } from "@/lib/auth/token-hash";
-import { canExposeDevOtpInApi } from "@/lib/env/runtime";
+import { canExposeDevOtpInApi, isSmsFallbackEnabled } from "@/lib/env/runtime";
 import { isSmsMockEnabled } from "@/lib/sms/client";
+import { sendWorkerLoginWhatsAppFirst } from "@/lib/notifications/whatsapp-first";
+import { isWhatsappMockSendEnabled } from "@/lib/whatsapp/config";
 
 export { WORKER_SESSION_COOKIE };
 
@@ -28,7 +30,7 @@ const MAX_OTP_ATTEMPTS = 5;
 const MAX_OTP_REQUESTS_PER_HOUR = 5;
 
 function isDevOtpAllowed(): boolean {
-  return canExposeDevOtpInApi() && isSmsMockEnabled();
+  return canExposeDevOtpInApi() && (isWhatsappMockSendEnabled() || isSmsMockEnabled());
 }
 
 function hashValue(value: string): string {
@@ -115,22 +117,33 @@ export async function requestWorkerOtp(
     return { ok: false, error: error.message };
   }
 
-  const { sendSmsText } = await import("@/lib/sms/client");
-  const smsResult = await sendSmsText(
-    worker.mobile,
-    `Homigo worker login OTP: ${otp}. Valid ${OTP_TTL_MINUTES} minutes.`,
-  );
-
-  if (!smsResult.ok && !isSmsMockEnabled()) {
-    if (isDevOtpAllowed()) {
+  const delivered = await sendWorkerLoginWhatsAppFirst(worker.mobile, otp, {
+    supabase,
+    idempotencyKey: `worker-login-otp:${otpHash}`,
+  });
+  const smsDelivered = isSmsFallbackEnabled() && Boolean(delivered.sms?.ok);
+  if (!delivered.whatsapp.ok && !smsDelivered) {
+    const authTemplateMissing = delivered.whatsapp.error?.includes(
+      "Approved WhatsApp Authentication template is not configured",
+    );
+    if (authTemplateMissing && isDevOtpAllowed()) {
       return { ok: true, devOtp: otp };
     }
-    return { ok: false, error: smsResult.error ?? "Failed to send OTP SMS" };
+    console.error("[worker-login-otp] WhatsApp send failed", {
+      error: delivered.whatsapp.error ?? "send_failed",
+    });
+    return {
+      ok: false,
+      error: `WhatsApp failed: ${delivered.whatsapp.error ?? "unknown error"}`,
+    };
   }
 
   return {
     ok: true,
-    ...(isDevOtpAllowed() && (isSmsMockEnabled() || smsResult.mocked) ? { devOtp: otp } : {}),
+    ...(isDevOtpAllowed() &&
+    (delivered.whatsapp.mocked || (smsDelivered && delivered.sms?.mocked))
+      ? { devOtp: otp }
+      : {}),
   };
 }
 

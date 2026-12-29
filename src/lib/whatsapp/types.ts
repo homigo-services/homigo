@@ -34,7 +34,7 @@ export interface WhatsappConversation {
   last_message_at: string | null;
   /** Last genuine inbound customer message. Bot outbound must not update this. */
   last_activity_at?: string | null;
-  /** Sliding expiry = last_activity_at + 24h. */
+  /** Sliding expiry = last_activity_at + 30 minutes. */
   expires_at?: string | null;
   created_at: string;
   updated_at: string;

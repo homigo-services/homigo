@@ -21,8 +21,8 @@ function statusLabel(status: WorkerDocumentField["verificationStatus"]): string 
 }
 
 function DocumentCard({ doc }: { doc: WorkerDocumentField }) {
-  const previewUrl = toPreviewUrl(doc.url);
-  const isImage = isImageUrl(doc.url);
+  const previewUrl = doc.url ? toPreviewUrl(doc.url) : "";
+  const isImage = Boolean(doc.url) && isImageUrl(doc.url);
 
   return (
     <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">
@@ -31,17 +31,23 @@ function DocumentCard({ doc }: { doc: WorkerDocumentField }) {
           <p className="font-semibold text-homigo-primary">{doc.label}</p>
           <p className="mt-1 text-xs text-slate-500">{statusLabel(doc.verificationStatus)}</p>
         </div>
-        <a
-          href={doc.url}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="rounded-lg bg-blue-900 px-4 py-2 text-sm text-white hover:bg-blue-800"
-        >
-          Open in new tab
-        </a>
+        {doc.url ? (
+          <a
+            href={doc.url}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="rounded-lg bg-blue-900 px-4 py-2 text-sm text-white hover:bg-blue-800"
+          >
+            Open in new tab
+          </a>
+        ) : null}
       </div>
 
-      {isImage ? (
+      {!doc.url ? (
+        <p className="mt-4 rounded-lg border bg-white px-4 py-3 text-sm text-slate-600">
+          Document preview is unavailable. Refresh this page to try again.
+        </p>
+      ) : isImage ? (
         <div className="mt-4 overflow-hidden rounded-lg border bg-white">
           <img
             src={previewUrl}

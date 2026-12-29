@@ -1,13 +1,18 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Customer } from "@/lib/customers/types";
-import { sendWhatsAppText } from "./client";
+import { maybeHandleActiveBookingSupport } from "./active-booking-support";
+import { sendCustomerText as sendWhatsAppText } from "./menu-presentation";
+import { appendWhatsAppMessage, enterMessageScope } from "./message-log";
+import { inboundEpochMs, shouldApplyInbound } from "./session-model";
+import { ensureActiveSession } from "./session-store";
 import {
   handleBookingFlow,
   isBookingFlowState,
   logConversationStateAfter,
   persistExtractedBookingDetails,
+  sendCustomerWelcomeMenu,
+  sendExistingCustomerLanguageCheck,
   sendPostLanguageServiceMenu,
-  sendReturningCustomerServiceMenu,
 } from "./booking-flow";
 import {
   handleBookingConfirmedInbound,
@@ -30,7 +35,14 @@ import {
   resetConversationForNewBooking,
   updateConversation,
 } from "./conversation";
+import { buildPaymentSelectionContext } from "./conversation-context";
 import { upsertCustomerFromWhatsApp } from "./customer";
+import {
+  currentWebhookLease,
+  isWebhookRpcMissing,
+  parseRpcObject,
+  WebhookOwnershipLost,
+} from "./webhook-lease";
 import { waContextSnapshot, waDebug, homigoFlowLog } from "./debug-log";
 import {
   conversationNeedsBookingHeal,
@@ -47,6 +59,7 @@ import {
   parseLanguageSelection,
   UNSUPPORTED_MESSAGE_TYPE,
 } from "./messages";
+import { mainMenuBody, welcomeMessage } from "./option-menus";
 import type { ParsedWhatsAppMessage } from "./parser";
 import { isGreeting, normalizeWhatsAppMobile, stripLeadingGreeting } from "./parser";
 import { extractBookingIntent, hasUsableExtractedFields } from "./intent-extract";
@@ -54,8 +67,18 @@ import {
   classifyInboundMessage,
   shouldKeepStateWithoutAdvance,
 } from "./input-classify";
-import { HERE_TO_HELP } from "./booking-messages";
-import { applyConversationInactivityIfNeeded, refreshConversationActivity } from "./conversation-inactivity";
+import { CONVERSATION_EXPIRED_RESTART, HERE_TO_HELP } from "./booking-messages";
+import { resolveInteractiveChoice, unmatchedChoiceReply } from "./interactive";
+import { parsePaymentModeSelection } from "./payment-mode";
+
+import {
+  applyConversationInactivityIfNeeded,
+  expiredConversationAction,
+  getLastCustomerActivityAt,
+  isDelayedInboundText,
+  refreshConversationActivity,
+  shouldSendDelayedNotice,
+} from "./conversation-inactivity";
 import {
   shouldSkipLanguageForReturningCustomer,
   shouldAttemptWorkerWhatsApp,
@@ -73,6 +96,24 @@ async function saveCustomerLanguage(
   customerId: string,
   language: "en" | "mr" | "hi",
 ): Promise<string | null> {
+  const lease = currentWebhookLease();
+  if (lease) {
+    if (lease.lost) throw new WebhookOwnershipLost();
+    const fenced = await supabase.rpc("update_customer_language_as_owner", {
+      p_message_id: lease.messageId,
+      p_token: lease.token,
+      p_customer_id: customerId,
+      p_language: language,
+    });
+    if (fenced.error) {
+      if (isWebhookRpcMissing(fenced.error.message)) throw new WebhookOwnershipLost();
+      return fenced.error.message;
+    }
+    const body = parseRpcObject(fenced.data);
+    if (body?.error === "ownership_lost") throw new WebhookOwnershipLost();
+    if (body?.ok === true) return null;
+    return String(body?.error ?? "language save failed");
+  }
   const { error } = await supabase
     .from("customers")
     .update({
@@ -222,10 +263,115 @@ async function processIncomingTextMessage(
   }
 
   let ctx = conversation.context as ConversationContext;
+  const session = await ensureActiveSession(supabase, {
+    customerId: customer.id,
+    conversationId: conversation.id,
+    bookingId: conversation.booking_id,
+    serviceRequestId: conversation.service_request_id,
+    state: conversation.state,
+    context: ctx,
+  });
+  enterMessageScope({
+    supabase,
+    customerId: customer.id,
+    conversationId: conversation.id,
+    sessionId: session.sessionId,
+    bookingId: conversation.booking_id,
+  });
+  const inboundWrite = await appendWhatsAppMessage(supabase, {
+    customerId: customer.id,
+    conversationId: conversation.id,
+    sessionId: session.sessionId,
+    bookingId: conversation.booking_id,
+    direction: "inbound",
+    providerMessageId: message.messageId,
+    body: text || (message.type === "location" ? "shared location" : text),
+    processingStatus: "received",
+    providerTimestamp: inboundEpochMs(message.timestamp)
+      ? new Date(inboundEpochMs(message.timestamp)).toISOString()
+      : null,
+    createdAt: new Date().toISOString(),
+  });
+  if (!inboundWrite.stored && inboundWrite.reason === "failed") {
+    console.error("[whatsapp] inbound history not persisted", {
+      reason: inboundWrite.reason,
+      messageSuffix: message.messageId.slice(-8),
+    });
+  }
+
+  const lastActivity = getLastCustomerActivityAt(conversation);
+  if (isDelayedInboundText(message.timestamp, lastActivity.getTime() <= 0 ? null : lastActivity)) {
+    const rawTs = Number(message.timestamp);
+    const sentAtMs = rawTs > 10_000_000_000 ? rawTs : rawTs * 1000;
+    console.log("[whatsapp] delayed inbound skipped", {
+      messageId: message.messageId,
+      state: conversation.state,
+      lagMin: Number.isFinite(sentAtMs)
+        ? Math.round((lastActivity.getTime() - sentAtMs) / 60000)
+        : null,
+    });
+    const lastNotice =
+      typeof ctx.delayed_notice_at === "string" ? ctx.delayed_notice_at : null;
+    if (!shouldSendDelayedNotice(lastNotice)) {
+      return { handled: true, replied: false };
+    }
+    const notice: Record<"en" | "mr" | "hi", string> = {
+      en: "That message arrived late, so I did not change your booking. Please send it again.",
+      mr: "तो संदेश उशिरा आला, त्यामुळे बुकिंग बदलली नाही. कृपया पुन्हा पाठवा.",
+      hi: "वह संदेश देर से आया, इसलिए बुकिंग नहीं बदली। कृपया फिर से भेजें।",
+    };
+    const send = await sendWhatsAppText(mobile, notice[language]);
+    if (send.ok) {
+      await updateConversation(supabase, conversation.id, {
+        context: {
+          ...ctx,
+          delayed_notice_at: new Date().toISOString(),
+          delayed_notice_message_id: message.messageId,
+        },
+      });
+    }
+    return {
+      handled: true,
+      replied: send.ok,
+      error: send.ok ? undefined : send.error,
+    };
+  }
+
+  const sentAtMs = inboundEpochMs(message.timestamp);
+  const order = shouldApplyInbound(Number(ctx.last_applied_inbound_ms ?? 0), sentAtMs);
+  if (order === "older") {
+    console.log("[whatsapp] out-of-order inbound skipped", {
+      messageSuffix: message.messageId.slice(-8),
+      state: conversation.state,
+    });
+    return { handled: true, replied: false };
+  }
+  if (sentAtMs && refreshed.data) {
+    ctx = { ...ctx, last_applied_inbound_ms: sentAtMs };
+    conversation = { ...conversation, context: ctx };
+    await updateConversation(supabase, conversation.id, { context: ctx });
+  }
+
   const languageConfirmed = hasConfirmedLanguage(customer, conversation);
   const lang = languageConfirmed && isValidPreferredLanguage(conversation.preferred_language)
     ? conversation.preferred_language
     : language;
+
+  const choice = resolveInteractiveChoice({
+    inputKind: message.inputKind ?? "text",
+    choiceId: message.choiceId,
+    textBody: text,
+    state: conversation.state,
+    phase: typeof ctx.phase === "string" ? ctx.phase : "",
+    navScreen: typeof ctx.nav_screen === "string" ? ctx.nav_screen : "",
+    awaitingPaymentSelection:
+      Boolean(ctx.otp_verified_at) && !ctx.payment_mode_selected_at,
+  });
+  if (choice.mismatch) {
+    const send = await sendWhatsAppText(mobile, unmatchedChoiceReply(lang));
+    return { handled: true, replied: send.ok };
+  }
+  text = choice.text;
 
   homigoFlowLog({
     customerId: customer.id,
@@ -271,7 +417,7 @@ async function processIncomingTextMessage(
     }
   }
 
-  // 24h customer inactivity — reset stale conversational FSM before booking routing.
+  // 30-minute customer inactivity — reset stale conversational FSM before booking routing.
   // Worker OTP/offers already had a chance above. Bookings/customer rows are not deleted.
   const inactivity = await applyConversationInactivityIfNeeded(
     supabase,
@@ -387,7 +533,7 @@ async function processIncomingTextMessage(
     return { handled: true, replied: send.ok };
   }
 
-  async function resumeKnownLanguage(messageId: string, greeting: boolean): Promise<HandleMessageResult> {
+  async function resumeKnownLanguage(messageId: string): Promise<HandleMessageResult> {
     const reset = await resetConversationForNewBooking(
       supabase,
       conversation,
@@ -395,13 +541,12 @@ async function processIncomingTextMessage(
       { languageConfirmed: true },
     );
     if (reset.data) conversation = reset.data;
-    return sendReturningCustomerServiceMenu(
+    return sendExistingCustomerLanguageCheck(
       supabase,
       customer,
       conversation,
       lang,
       messageId,
-      greeting,
     );
   }
 
@@ -419,24 +564,98 @@ async function processIncomingTextMessage(
     return result;
   }
 
-  if (inactivity.didReset) {
-    if (languageKnown) {
+  if (inactivity.expired) {
+    if (!inactivity.didReset) {
       waDebug("BRANCH", {
         messageId: message.messageId,
         mobile,
-        branch: "inactivity_reset_keep_language",
+        branch: "inactivity_reset_failed",
         state: conversation.state,
       });
-      return finish(
-        await sendReturningCustomerServiceMenu(
-          supabase,
-          customer,
-          conversation,
-          lang,
-          message.messageId,
-          isGreeting(text),
-        ),
+      const send = await sendWhatsAppText(mobile, CONVERSATION_EXPIRED_RESTART[lang]);
+      return finish({ handled: true, replied: send.ok, error: "inactivity_reset_failed" });
+    }
+    if (languageKnown) {
+      const activeAfterExpiry = await maybeHandleActiveBookingSupport({
+        supabase,
+        customer,
+        conversation,
+        lang,
+        messageId: message.messageId,
+        text,
+        expiredDraft: true,
+      });
+      if (activeAfterExpiry) {
+        waDebug("BRANCH", {
+          messageId: message.messageId,
+          mobile,
+          branch: "inactivity_reset_active_booking",
+          state: conversation.state,
+        });
+        return finish(activeAfterExpiry);
+      }
+      const action = expiredConversationAction(isGreeting(text));
+      waDebug("BRANCH", {
+        messageId: message.messageId,
+        mobile,
+        branch:
+          action === "show_main_menu"
+            ? "inactivity_reset_main_menu"
+            : "inactivity_reset_guide_main_menu",
+        state: conversation.state,
+      });
+      if (action === "show_main_menu") {
+        return finish(
+          await sendCustomerWelcomeMenu(
+            supabase,
+            customer,
+            conversation,
+            lang,
+            message.messageId,
+          ),
+        );
+      }
+      const send = await sendWhatsAppText(
+        mobile,
+        `${CONVERSATION_EXPIRED_RESTART[lang]}\n\n${welcomeMessage(lang)}\n\n${mainMenuBody(lang)}`,
       );
+      await updateConversation(supabase, conversation.id, {
+        state: "service_selection",
+        service_request_id: null,
+        booking_id: null,
+        last_message_id: message.messageId,
+        last_message_at: new Date().toISOString(),
+        context: {
+          phase: "nav_menu",
+          nav_screen: "main",
+          language_confirmed_at: ctx.language_confirmed_at,
+          whatsapp_onboarding_started: true,
+          inactivity_reset_at: ctx.inactivity_reset_at,
+          inactivity_reset_message_id: ctx.inactivity_reset_message_id,
+        },
+      });
+      return finish({ handled: true, replied: send.ok });
+    }
+    return finish(await sendOnboardingWelcome(message.messageId));
+  }
+
+  if (languageKnown) {
+    const activeSupport = await maybeHandleActiveBookingSupport({
+      supabase,
+      customer,
+      conversation,
+      lang,
+      messageId: message.messageId,
+      text,
+    });
+    if (activeSupport) {
+      waDebug("BRANCH", {
+        messageId: message.messageId,
+        mobile,
+        branch: "active_booking_support",
+        state: conversation.state,
+      });
+      return finish(activeSupport);
     }
   }
 
@@ -448,7 +667,7 @@ async function processIncomingTextMessage(
       branch: languageKnown ? "greeting_reset_completed_keep_language" : "greeting_reset_completed",
     });
     if (languageKnown) {
-      return finish(await resumeKnownLanguage(message.messageId, true));
+      return finish(await resumeKnownLanguage(message.messageId));
     }
     const reset = await resetConversationForNewBooking(
       supabase,
@@ -463,24 +682,11 @@ async function processIncomingTextMessage(
     text = stripLeadingGreeting(text);
   }
 
-  // worker_assignment — always booking flow; never reset on greeting
-  if (conversation.state === "worker_assignment") {
-    waDebug("ROUTE", {
-      messageId: message.messageId,
-      mobile,
-      handler: "handleBookingFlow",
-      state: conversation.state,
-    });
-    return finish(
-      await handleBookingFlow({
-        supabase,
-        customer,
-        conversation,
-        messageId: message.messageId,
-        text,
-        lang,
-      }),
-    );
+  // Confirmed matching stays on the booking. Active-booking support already
+  // handled greetings and delay questions. Remaining messages stay in the
+  // existing worker-assignment booking flow and do not start a new booking.
+  if (conversation.state === "worker_assignment" && !languageKnown) {
+    return finish(await sendOnboardingWelcome(message.messageId));
   }
 
   if (conversation.state === "completed") {
@@ -538,10 +744,62 @@ async function processIncomingTextMessage(
         );
         if (reset.data) conversation = reset.data;
         if (languageKnown) {
-          return finish(await resumeKnownLanguage(message.messageId, true));
+          return finish(await resumeKnownLanguage(message.messageId));
         }
         return finish(await sendOnboardingWelcome(message.messageId));
       }
+    }
+  }
+
+  const paymentBookingId =
+    conversation.booking_id ??
+    (typeof ctx.booking_id === "string" ? ctx.booking_id : undefined);
+  if (
+    paymentBookingId &&
+    conversation.state !== "service_completion" &&
+    conversation.state !== "payment_pending" &&
+    ctx.new_draft_active !== true &&
+    parsePaymentModeSelection(text) === "cash"
+  ) {
+    const { data: paymentBooking } = await supabase
+      .from("booking")
+      .select("id, otp_verified, payment_status, Payment_mode, booking_status")
+      .eq("id", paymentBookingId)
+      .maybeSingle();
+    const awaitingCash =
+      Boolean(paymentBooking?.otp_verified) &&
+      String(paymentBooking?.payment_status ?? "") === "pending" &&
+      !String(paymentBooking?.Payment_mode ?? "").trim() &&
+      String(paymentBooking?.booking_status ?? "").toLowerCase() !== "completed" &&
+      String(paymentBooking?.booking_status ?? "").toLowerCase() !== "cancelled";
+    if (awaitingCash) {
+      const synced = await updateConversation(supabase, conversation.id, {
+        state: "service_completion",
+        booking_id: paymentBookingId,
+        context: buildPaymentSelectionContext(
+          ctx,
+          paymentBookingId,
+          typeof ctx.otp_verified_at === "string"
+            ? ctx.otp_verified_at
+            : new Date().toISOString(),
+        ),
+      });
+      waDebug("ROUTE", {
+        messageId: message.messageId,
+        mobile,
+        handler: "handlePaymentSelectionInbound",
+        state: "service_completion",
+      });
+      return finish(
+        await handlePaymentSelectionInbound(
+          supabase,
+          synced.data ?? conversation,
+          mobile,
+          lang,
+          message.messageId,
+          text,
+        ),
+      );
     }
   }
 
@@ -616,7 +874,13 @@ async function processIncomingTextMessage(
         const synced = await updateConversation(supabase, conversation.id, {
           state: "service_completion",
           booking_id: bookingId,
-          context: { ...ctx, phase: "payment_selection", booking_id: bookingId },
+          context: buildPaymentSelectionContext(
+            ctx,
+            bookingId,
+            typeof ctx.otp_verified_at === "string"
+              ? ctx.otp_verified_at
+              : new Date().toISOString(),
+          ),
         });
         return finish(
           await handlePaymentSelectionInbound(
@@ -682,6 +946,8 @@ async function processIncomingTextMessage(
         messageId: message.messageId,
         text,
         lang,
+        location: message.location,
+        locationInvalid: message.type === "location" && !message.location,
       }),
     );
   }
@@ -694,14 +960,21 @@ async function processIncomingTextMessage(
         branch: "language_already_confirmed",
       });
       return finish(
-        await sendReturningCustomerServiceMenu(
-          supabase,
-          customer,
-          conversation,
-          lang,
-          message.messageId,
-          isGreeting(text),
-        ),
+        isGreeting(text)
+          ? await sendExistingCustomerLanguageCheck(
+              supabase,
+              customer,
+              conversation,
+              lang,
+              message.messageId,
+            )
+          : await sendCustomerWelcomeMenu(
+              supabase,
+              customer,
+              conversation,
+              lang,
+              message.messageId,
+            ),
       );
     }
 
@@ -774,13 +1047,12 @@ async function processIncomingTextMessage(
       }
 
       return finish(
-        await sendReturningCustomerServiceMenu(
+        await sendExistingCustomerLanguageCheck(
           supabase,
           customer,
           conversation,
           lang,
           message.messageId,
-          isGreeting(text),
         ),
       );
     }
@@ -861,14 +1133,22 @@ async function processIncomingTextMessage(
   });
   if (languageKnown) {
     return finish(
-      await sendReturningCustomerServiceMenu(
-        supabase,
-        customer,
-        conversation,
-        lang,
-        message.messageId,
-        isGreeting(text),
-      ),
+      isGreeting(text)
+        ? await sendExistingCustomerLanguageCheck(
+            supabase,
+            customer,
+            conversation,
+            lang,
+            message.messageId,
+          )
+        : await sendCustomerWelcomeMenu(
+            supabase,
+            customer,
+            conversation,
+            lang,
+            message.messageId,
+            isGreeting(text),
+          ),
     );
   }
   return finish(await sendOnboardingWelcome(message.messageId));

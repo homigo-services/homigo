@@ -18,6 +18,9 @@ type Booking = {
   can_request_otp: boolean;
   can_verify_otp: boolean;
   can_confirm_cash: boolean;
+  can_request_visit_only?: boolean;
+  visit_only_requested?: boolean;
+  visit_only_confirmed?: boolean;
 };
 
 export default function WorkerBookingsPage() {
@@ -113,6 +116,18 @@ export default function WorkerBookingsPage() {
           </dl>
 
           <div className="mt-4 space-y-2 border-t border-zinc-100 pt-3">
+            {b.can_request_visit_only && (
+              <button
+                type="button"
+                disabled={busyId === b.id}
+                onClick={() => void runAction(b.id, "request-visit-only")}
+                className="w-full rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm font-medium text-zinc-800 disabled:opacity-50"
+              >
+                {b.visit_only_requested
+                  ? "Resend visit-only confirmation"
+                  : "Visit only — no service work"}
+              </button>
+            )}
             {b.can_request_otp && (
               <button
                 type="button"
@@ -155,10 +170,12 @@ export default function WorkerBookingsPage() {
                 onClick={() => void runAction(b.id, "confirm-cash")}
                 className="w-full rounded-lg bg-amber-600 px-3 py-2 text-sm font-medium text-white disabled:opacity-50"
               >
-                Confirm cash received (₹1000)
+                Confirm cash received (₹{Math.round(Number(b.final_amount ?? 0))})
               </button>
             )}
-            {b.otp_verified && !b.can_confirm_cash && b.payment_status === "pending" && (
+            {(b.otp_verified || b.visit_only_confirmed) &&
+              !b.can_confirm_cash &&
+              b.payment_status === "pending" && (
               <p className="text-xs text-zinc-500">
                 Waiting for customer to select payment on WhatsApp.
               </p>

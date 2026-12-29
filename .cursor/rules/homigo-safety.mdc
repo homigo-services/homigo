@@ -1,0 +1,21 @@
+---
+description: Safety limits for Homigo data, providers, and deploys
+alwaysApply: true
+---
+
+# Homigo safety
+
+Do not do any of the following unless the user explicitly asks for that action:
+
+- Send a real WhatsApp message or call the Graph API to deliver one.
+- Update, delete, or seed hosted Supabase data.
+- Run a production or staging migration.
+- Edit `.env`, `.env.local`, or print secret values. Last-four phone masking is enough in logs.
+- Enable SMS, Razorpay, UPI, or a paid AI API.
+- Commit, push, or deploy.
+
+`npm run dev` keeps WhatsApp, SMS, and Razorpay mocked. `npm run dev:live-test` disables only the WhatsApp mock. Do not restart a live server unless the user asked.
+
+Preserve uncommitted work. Do not revert unrelated files.
+
+Local unit tests do not prove a handset received a message. Say which command ran and what it did not cover.

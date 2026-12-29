@@ -70,14 +70,22 @@ export async function loadBookingForPayment(
   supabase: SupabaseClient,
   bookingId: string,
 ) {
-  const { data: booking } = await supabase
+  const full = await supabase
+    .from("booking")
+    .select(
+      "id, customer_id, worker_id, payment_status, booking_status, sevice_request_id, otp_verified, Payment_mode, final_amount, visit_only_customer_confirmed_at",
+    )
+    .eq("id", bookingId)
+    .maybeSingle();
+  if (!full.error) return full.data;
+  const fallback = await supabase
     .from("booking")
     .select(
       "id, customer_id, worker_id, payment_status, booking_status, sevice_request_id, otp_verified, Payment_mode, final_amount",
     )
     .eq("id", bookingId)
     .maybeSingle();
-  return booking;
+  return fallback.data;
 }
 
 const ONLINE_PAYMENT_SELECT =
@@ -144,6 +152,7 @@ export function bookingEligibleForOnlinePayment(booking: {
   otp_verified?: boolean | null;
   Payment_mode?: string | null;
   payment_status?: string | null;
+  visit_only_customer_confirmed_at?: string | null;
 }): PaymentEligibilityError | null {
   const bookingStatus = String(booking.booking_status ?? "").toLowerCase();
   const paymentStatus = String(booking.payment_status ?? "").toLowerCase();
@@ -153,7 +162,9 @@ export function bookingEligibleForOnlinePayment(booking: {
   if (bookingStatus === "cancelled" || bookingStatus === "canceled") {
     return "booking_ineligible";
   }
-  if (!booking.otp_verified) return "otp_not_verified";
+  if (!booking.otp_verified && !booking.visit_only_customer_confirmed_at) {
+    return "otp_not_verified";
+  }
   const mode = String(booking.Payment_mode ?? "").toLowerCase();
   if (mode && mode !== "upi") return "wrong_payment_mode";
   return null;

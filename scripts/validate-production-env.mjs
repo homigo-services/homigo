@@ -15,8 +15,12 @@ const REQUIRED = [
   "CRON_SECRET",
   "WORKERS_IMPORT_SECRET",
   "ADMIN_API_SECRET",
-  "SMS_PROVIDER",
-  "SMS_WEBHOOK_SECRET",
+  "WHATSAPP_WORKER_AUTH_TEMPLATE_NAME",
+  "WHATSAPP_WORKER_AUTH_TEMPLATE_LANGUAGE",
+  "WHATSAPP_WORKER_OFFER_TEMPLATE_NAME",
+  "WHATSAPP_WORKER_OFFER_TEMPLATE_LANGUAGE",
+  "WHATSAPP_COMPLETION_OTP_TEMPLATE_NAME",
+  "WHATSAPP_COMPLETION_OTP_TEMPLATE_LANGUAGE",
 ];
 
 const FORBIDDEN_IN_PROD = [
@@ -29,11 +33,6 @@ const OPTIONAL = [
   "WHATSAPP_GRAPH_API_VERSION",
   "WHATSAPP_WABA_ID",
   "WHATSAPP_BUSINESS_ACCOUNT_ID",
-  "SMS_TWILIO_ACCOUNT_SID",
-  "SMS_TWILIO_AUTH_TOKEN",
-  "SMS_TWILIO_FROM_NUMBER",
-  "SMS_MSG91_AUTH_KEY",
-  "SMS_MSG91_SENDER_ID",
   "NEXT_PUBLIC_WORKER_REGISTRATION_FORM_URL",
   "NEXT_PUBLIC_WORKER_STORAGE_BUCKET",
   "NEXT_PUBLIC_WORKER_DOCUMENT_MAX_MB",
@@ -46,6 +45,12 @@ const OPTIONAL = [
   "WHATSAPP_AI_MODEL",
   "WHATSAPP_AI_TIMEOUT_MS",
   "WHATSAPP_AI_MIN_CONFIDENCE",
+  "HOMIGO_CONTACT_EMAIL",
+  "HOMIGO_CONTACT_PHONE",
+  "HOMIGO_CONTACT_CALLS_ENABLED",
+  "HOMIGO_CONTACT_WHATSAPP",
+  "HOMIGO_CONTACT_WHATSAPP_HUMAN",
+  "HOMIGO_BOT_WHATSAPP_NUMBER",
 ];
 
 function isSet(name) {
@@ -62,15 +67,11 @@ function main() {
     (k) => process.env[k] === "true" || process.env[k] === "1",
   );
 
-  const smsProvider = (process.env.SMS_PROVIDER ?? "").trim().toLowerCase();
-  const smsProviderMock = smsProvider === "mock";
-  if (smsProvider === "twilio") {
-    for (const k of ["SMS_TWILIO_ACCOUNT_SID", "SMS_TWILIO_AUTH_TOKEN", "SMS_TWILIO_FROM_NUMBER"]) {
-      if (!isSet(k)) missing.push(k);
-    }
+  if (process.env.HOMIGO_SMS_FALLBACK === "true") {
+    missing.push("HOMIGO_SMS_FALLBACK must stay unset for the WhatsApp-only Palghar pilot");
   }
-  if (smsProvider === "msg91" && !isSet("SMS_MSG91_AUTH_KEY")) {
-    missing.push("SMS_MSG91_AUTH_KEY");
+  if (isSet("SMS_PROVIDER") && process.env.SMS_PROVIDER.trim().toLowerCase() === "twilio") {
+    missing.push("SMS_PROVIDER=twilio is not used for the Palghar pilot");
   }
 
   const cashOnlyPilot = process.env.HOMIGO_CASH_ONLY_PILOT === "true";
@@ -87,17 +88,12 @@ function main() {
     console.error("\nFORBIDDEN IN PRODUCTION (must be false/unset):");
     for (const k of forbidden) console.error(`  - ${k}=${process.env[k]}`);
   }
-  if (smsProviderMock) {
-    console.error("\nFORBIDDEN IN PRODUCTION:");
-    console.error("  - SMS_PROVIDER=mock (would silently skip live SMS)");
-  }
-
   console.log("\nOptional vars present:");
   for (const k of OPTIONAL) {
     if (isSet(k)) console.log(`  ✓ ${k}`);
   }
 
-  const ok = missing.length === 0 && forbidden.length === 0 && !smsProviderMock;
+  const ok = missing.length === 0 && forbidden.length === 0;
   console.log(ok ? "\n✅ Production env validation passed" : "\n❌ Production env validation FAILED");
   if (!isProd) {
     console.log("(Tip: run with NODE_ENV=production to simulate production checks)");

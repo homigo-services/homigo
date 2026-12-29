@@ -16,6 +16,7 @@ import { createRazorpayOrder, createRazorpayPaymentLink } from "../src/lib/payme
 import { bookingConfirmationMessage } from "../src/lib/whatsapp/booking-confirmation.ts";
 import { customerPaymentExpiredMessage } from "../src/lib/customers/messages.ts";
 import { isCashOnlyPilotEnabled } from "../src/lib/env/runtime.ts";
+import { isCollectedPaymentStatus } from "../src/lib/bookings/queries.ts";
 import { verifyCronSecret } from "../src/lib/cron/auth.ts";
 import { secretsEqual } from "../src/lib/auth/secret-compare.ts";
 
@@ -31,14 +32,18 @@ function log(name, ok, detail = "") {
 async function run() {
   console.log("WhatsApp payment-mode selection tests\n");
 
+  // Parser cases below prove the dormant UPI mapping. The pilot default is cash-only.
+  process.env.HOMIGO_CASH_ONLY_PILOT = "false";
+  process.env.NODE_ENV = "development";
+
   log("1. Online payment karaycha ahe → upi", parsePaymentModeSelection("Online payment karaycha ahe") === "upi");
   log("2. Pay online → upi", parsePaymentModeSelection("Pay online") === "upi");
   log("3. UPI → upi", parsePaymentModeSelection("UPI") === "upi");
   log("4. Google Pay → upi", parsePaymentModeSelection("Google Pay") === "upi");
   log("5. Cash payment → cash", parsePaymentModeSelection("Cash payment") === "cash");
   log("6. Cash ne dein → cash", parsePaymentModeSelection("Cash ne dein") === "cash");
-  log("7. menu 1 → cash", parsePaymentModeSelection("1") === "cash");
-  log("8. menu 2 → upi", parsePaymentModeSelection("2") === "upi");
+  log("7. menu 1 → upi when online is preferred", parsePaymentModeSelection("1") === "upi");
+  log("8. menu 2 → cash when online is preferred", parsePaymentModeSelection("2") === "cash");
 
   log(
     "9. Payment kasa karaycha? is not a selection",
@@ -118,14 +123,14 @@ async function run() {
   const defaultMenu = completionPaymentMenu("en");
   const defaultRate = rateCardQuoteMessage("en", "Electrician", "2026-12-21", "09:00-12:00", {});
   log(
-    "16. Default mode keeps Cash ₹1000 and UPI ₹990",
-    !isCashOnlyPilotEnabled() &&
-      parsePaymentModeSelection("2") === "upi" &&
-      parsePaymentModeSelection("UPI") === "upi" &&
+    "16. Staging default is cash-only ₹1000 (UPI hidden when the flag is unset)",
+    isCashOnlyPilotEnabled() &&
+      parsePaymentModeSelection("2") === null &&
+      parsePaymentModeSelection("UPI") === null &&
       defaultMenu.includes("₹1000") &&
-      defaultMenu.includes("₹990") &&
+      !defaultMenu.includes("₹990") &&
       defaultRate.includes("Cash — ₹1,000") &&
-      defaultRate.includes("UPI — ₹990"),
+      !defaultRate.includes("UPI — ₹990"),
   );
 
   process.env.HOMIGO_CASH_ONLY_PILOT = "true";
@@ -175,7 +180,7 @@ async function run() {
     serviceType: "Electrician",
     serviceDate: "2026-12-21",
     timeSlot: "09:00-12:00",
-    finalAmount: 990,
+    finalAmount: 1000,
     paymentMode: "upi",
   });
   const expiredCopy = customerPaymentExpiredMessage("en", { bookingRef: "ABCD1234", amount: 1000 });
@@ -192,6 +197,7 @@ async function run() {
       orderBlocked.ok === false &&
       orderBlocked.error === "cash_only_pilot" &&
       confirmation.includes("₹1000") &&
+      !confirmation.includes("discount") &&
       !confirmation.includes("UPI") &&
       !expiredCopy.includes("UPI") &&
       !expiredCopy.includes("Reply 2"),
@@ -256,8 +262,21 @@ async function run() {
     WORKERS_IMPORT_SECRET: "dummy",
     ADMIN_API_SECRET: "dummy",
     SMS_PROVIDER: "msg91",
-    SMS_WEBHOOK_SECRET: "dummy",
     SMS_MSG91_AUTH_KEY: "dummy",
+    SMS_MSG91_SENDER_ID: "HOMIGO",
+    SMS_MSG91_OTP_TEMPLATE_ID: "dummy",
+    SMS_MSG91_COMPLETION_OTP_TEMPLATE_ID: "dummy-completion",
+    SMS_MSG91_BOOKING_TEMPLATE_ID: "dummy-booking",
+    SMS_MSG91_BOOKING_CANCELLED_TEMPLATE_ID: "dummy-booking-cancelled",
+    SMS_MSG91_PAYMENT_TEMPLATE_ID: "dummy-payment",
+    SMS_MSG91_PAYMENT_SUCCESS_TEMPLATE_ID: "dummy-payment-success",
+    SMS_MSG91_WORKER_OFFER_TEMPLATE_ID: "dummy-offer",
+    WHATSAPP_WORKER_AUTH_TEMPLATE_NAME: "worker_login_otp",
+    WHATSAPP_WORKER_AUTH_TEMPLATE_LANGUAGE: "en_US",
+    WHATSAPP_WORKER_OFFER_TEMPLATE_NAME: "worker_offer",
+    WHATSAPP_WORKER_OFFER_TEMPLATE_LANGUAGE: "en_US",
+    WHATSAPP_COMPLETION_OTP_TEMPLATE_NAME: "completion_otp",
+    WHATSAPP_COMPLETION_OTP_TEMPLATE_LANGUAGE: "en_US",
   };
   const validator = resolve(process.cwd(), "scripts/validate-production-env.mjs");
   const baseEnv = {
@@ -274,12 +293,27 @@ async function run() {
     env: { ...baseEnv, ...requiredDummy },
     encoding: "utf8",
   });
+  const twilioProvider = spawnSync(process.execPath, [validator], {
+    env: {
+      ...baseEnv,
+      ...requiredDummy,
+      HOMIGO_CASH_ONLY_PILOT: "true",
+      SMS_PROVIDER: "twilio",
+      SMS_TWILIO_ACCOUNT_SID: "dummy",
+    },
+    encoding: "utf8",
+  });
   log(
-    "19. Production env check requires the cash-only flag and not Razorpay",
+    "19. Production env requires cash-only WhatsApp templates and rejects SMS fallback",
     cashOnly.status === 0 &&
       needsRazorpay.status === 1 &&
       String(needsRazorpay.stderr).includes("HOMIGO_CASH_ONLY_PILOT") &&
-      !String(needsRazorpay.stderr).includes("RAZORPAY_KEY_ID"),
+      !String(needsRazorpay.stderr).includes("RAZORPAY_KEY_ID") &&
+      twilioProvider.status === 1 &&
+      String(twilioProvider.stderr).includes("SMS_PROVIDER=twilio") &&
+      isCollectedPaymentStatus("completed") &&
+      isCollectedPaymentStatus("paid") &&
+      !isCollectedPaymentStatus("pending"),
   );
 
   const failed = tests.filter((t) => !t.ok);

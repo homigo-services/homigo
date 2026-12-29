@@ -166,8 +166,8 @@ function run() {
   );
 
   log(
-    "hi on rate_card_confirmation starts a clean booking",
-    shouldStartCleanBookingFromGreeting(
+    "hi on rate_card_confirmation keeps the booking summary",
+    !shouldStartCleanBookingFromGreeting(
       "rate_card_confirmation",
       "hi",
       extractBookingIntent("hi"),

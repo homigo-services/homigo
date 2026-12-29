@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect } from "react";
+import { isUiFixtureClient } from "@/lib/dev/ui-fixture";
 import { AdminHeader } from "@/components/admin/AdminHeader";
 import {
   AdminSidebar,
@@ -11,6 +12,7 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
   const { mobileOpen, openMobile, closeMobile } = useAdminSidebar();
 
   useEffect(() => {
+    if (isUiFixtureClient()) return;
     let cancelled = false;
 
     async function checkSession() {

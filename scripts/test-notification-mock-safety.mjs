@@ -14,7 +14,7 @@ import {
   isWhatsappMockSendEnabled,
   shouldRunLocalOfferExpiryTicker,
 } from "../src/lib/env/runtime.ts";
-import { getSmsProvider, sendSmsText } from "../src/lib/sms/client.ts";
+import { getSmsProvider, sendSmsTemplate, sendSmsText, sendWorkerLoginOtp } from "../src/lib/sms/client.ts";
 import { sendWhatsAppText } from "../src/lib/whatsapp/client.ts";
 import {
   isMockNotificationRecord,
@@ -150,7 +150,7 @@ async function run() {
   const prodWarnings = getProductionMockMisconfigWarnings();
   log("production ignores WhatsApp mock flag", isWhatsappMockSendEnabled() === false);
   log("production ignores SMS mock flag", isSmsMockSendEnabled() === false);
-  log("production SMS_PROVIDER=twilio is not forced to mock", getSmsProvider() === "twilio");
+  log("production SMS_PROVIDER=twilio is rejected", getSmsProvider() === "none");
   setEnv({
     NODE_ENV: "production",
     SMS_PROVIDER: "mock",
@@ -190,19 +190,70 @@ async function run() {
     SMS_MOCK_SEND: "true",
     SMS_PROVIDER: "msg91",
     SMS_MSG91_AUTH_KEY: "key",
+    SMS_MSG91_BOOKING_TEMPLATE_ID: "booking-template",
   });
   let prodSms = { ok: false, mocked: undefined };
+  let prodTemplate = { ok: false, mocked: undefined };
   try {
     prodSms = await sendSmsText("919999888877", "must not mock");
+    prodTemplate = await sendSmsTemplate("919999888877", "SMS_MSG91_BOOKING_TEMPLATE_ID", {
+      ref: "ABCD1234",
+    });
   } catch {
-    prodSms = { ok: false, mocked: undefined };
+    prodTemplate = { ok: false, mocked: undefined };
   }
-  const msg91Hits = prodSmsGuard.calls.filter(isProviderUrl);
+  const freeTextHits = prodSmsGuard.calls.filter((url) => /api\/v2\/sendsms/i.test(url));
+  const flowHits = prodSmsGuard.calls.filter((url) => /control\.msg91\.com\/api\/v5\/flow/i.test(url));
   prodSmsGuard.restore();
   log(
-    "production SMS mock flag does not skip MSG91 HTTP",
-    prodSms.mocked !== true && msg91Hits.length === 1,
-    JSON.stringify({ mocked: prodSms.mocked, hits: msg91Hits.length }),
+    "production SMS mock flag does not skip MSG91 template HTTP",
+    prodSms.ok === false &&
+      prodSms.mocked !== true &&
+      freeTextHits.length === 0 &&
+      prodTemplate.mocked !== true &&
+      flowHits.length === 1,
+    JSON.stringify({ freeText: freeTextHits.length, flow: flowHits.length }),
+  );
+
+  const twilioGuard = installFetchGuard();
+  setEnv({
+    NODE_ENV: "production",
+    SMS_PROVIDER: "twilio",
+    SMS_TWILIO_ACCOUNT_SID: "sid",
+    SMS_TWILIO_AUTH_TOKEN: "token",
+    SMS_TWILIO_FROM_NUMBER: "+10000000000",
+    SMS_MSG91_AUTH_KEY: "key",
+    SMS_MSG91_OTP_TEMPLATE_ID: "template",
+  });
+  const twilioNotice = await sendSmsText("919999888877", "offer notice");
+  let loginOtp = { ok: false, mocked: undefined };
+  try {
+    loginOtp = await sendWorkerLoginOtp("919999888877", "123456");
+  } catch {
+    loginOtp = { ok: false, mocked: undefined };
+  }
+  const twilioHits = twilioGuard.calls.filter((url) => /api\.twilio\.com/i.test(url));
+  const otpHits = twilioGuard.calls.filter((url) => /control\.msg91\.com\/api\/v5\/otp/i.test(url));
+  twilioGuard.restore();
+  log(
+    "production Twilio cannot send notification SMS",
+    twilioNotice.ok === false && twilioHits.length === 0,
+  );
+  log(
+    "worker login OTP uses MSG91 even if Twilio is configured",
+    loginOtp.mocked !== true && twilioHits.length === 0 && otpHits.length === 1,
+    JSON.stringify({ ok: loginOtp.ok, twilio: twilioHits.length, otp: otpHits.length }),
+  );
+
+  const completionSource = (await import("node:fs")).readFileSync(
+    new URL("../src/lib/bookings/completion-otp-request.ts", import.meta.url),
+    "utf8",
+  );
+  log(
+    "completion OTP uses SMS only after WhatsApp failure",
+    completionSource.includes("sendCompletionOtpWhatsAppFirst") &&
+      !completionSource.includes("sendSmsText") &&
+      !completionSource.includes("sendWorkerLoginOtp"),
   );
 
   restoreEnv();

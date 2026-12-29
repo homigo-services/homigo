@@ -228,6 +228,7 @@ async function cleanupTestMobile(mobile) {
 async function onboardToServiceSelection(mobile, langCode = "3") {
   await postWebhook(mobile, "hello", `wamid.p4a.greet.${mobile}.${Date.now()}`);
   await postWebhook(mobile, langCode, `wamid.p4a.lang.${mobile}.${Date.now()}`);
+  await postWebhook(mobile, "1", `wamid.p4a.book.${mobile}.${Date.now()}`);
   return getConversation(mobile);
 }
 
@@ -247,6 +248,17 @@ async function confirmPendingAddress(mobile) {
 
 async function completeProfileForBooking(mobile) {
   if (await confirmPendingAddress(mobile)) return;
+
+  const conv = await getConversation(mobile);
+  if (conv?.context?.phase === "address_fields" || conv?.state === "pincode_collection") {
+    await postWebhook(mobile, "401404", `wamid.p4a.pin.${mobile}.${Date.now()}`);
+    await postWebhook(mobile, "Palghar", `wamid.p4a.city.${mobile}.${Date.now()}`);
+    await postWebhook(mobile, "Palghar", `wamid.p4a.area.${mobile}.${Date.now()}`);
+    await postWebhook(mobile, "12", `wamid.p4a.flat.${mobile}.${Date.now()}`);
+    await postWebhook(mobile, "Sample Society", `wamid.p4a.bldg.${mobile}.${Date.now()}`);
+    await postWebhook(mobile, "1", `wamid.p4a.addrconfirm.${mobile}.${Date.now()}`);
+    return;
+  }
 
   await postWebhook(mobile, "Palghar", `wamid.p4a.area.${mobile}.${Date.now()}`);
   await postWebhook(mobile, "401404", `wamid.p4a.pin.${mobile}.${Date.now()}`);
@@ -542,8 +554,8 @@ async function run() {
 
     log(
       "N. Rate card accept",
-      conv?.state === "worker_assignment" &&
-        conv?.context?.phase === "worker_matching_pending" &&
+      conv?.state === "completed" &&
+        conv?.context?.phase === "booking_closed" &&
         sr?.rate_card_accepted === true,
       `state=${conv?.state} accepted=${sr?.rate_card_accepted}`,
     );
@@ -582,7 +594,7 @@ async function run() {
     await selectValidSlot(rejectMobile);
     const convBefore = await getConversation(rejectMobile);
     const srId = convBefore?.service_request_id;
-    await postWebhook(rejectMobile, "2", `wamid.p4a.reject.${rejectMobile}.${Date.now()}`);
+    await postWebhook(rejectMobile, "3", `wamid.p4a.reject.${rejectMobile}.${Date.now()}`);
 
     const conv = await getConversation(rejectMobile);
     const sr = await getServiceRequest(srId);
@@ -845,7 +857,7 @@ async function run() {
     const sr = await getServiceRequest(conv?.service_request_id);
     log(
       "INT-G. Rate card हो करा accepts, no language question",
-      conv?.state === "worker_assignment" &&
+      conv?.state === "completed" &&
         conv?.state !== "language_selection" &&
         sr?.rate_card_accepted === true,
       `state=${conv?.state} accepted=${sr?.rate_card_accepted}`,
@@ -1381,7 +1393,7 @@ async function run() {
     const sr = await getServiceRequest(conv?.service_request_id);
     log(
       "SMART-8. Confirm with yes",
-      conv?.state === "worker_assignment" && sr?.rate_card_accepted === true,
+      conv?.state === "completed" && sr?.rate_card_accepted === true,
       `state=${conv?.state} accepted=${sr?.rate_card_accepted}`,
     );
     await cleanupTestMobile(rateMobile);
@@ -1400,7 +1412,7 @@ async function run() {
     const sr = await getServiceRequest(conv?.service_request_id);
     log(
       "SMART-9. Confirm with ho",
-      conv?.state === "worker_assignment" && sr?.rate_card_accepted === true,
+      conv?.state === "completed" && sr?.rate_card_accepted === true,
       `state=${conv?.state} accepted=${sr?.rate_card_accepted}`,
     );
     await cleanupTestMobile(rateMobile);
@@ -1618,7 +1630,7 @@ async function run() {
       slotSaved &&
         conv?.state !== "slot_selection" &&
         conv?.state !== "language_selection" &&
-        (conv?.state === "rate_card_confirmation" || conv?.state === "worker_assignment"),
+        (conv?.state === "rate_card_confirmation" || conv?.state === "completed"),
       `slotSaved=${slotSaved} afterDate=${conv?.state} slot=${conv?.context?.preferred_time_slot}`,
     );
   }
@@ -1662,7 +1674,7 @@ async function run() {
       const after = await getCustomer(testMobile);
       log(
         "HUM-18. Rate-card 1 accepts and does not change flat_number",
-        conv?.state === "worker_assignment" &&
+        conv?.state === "completed" &&
           conv?.state !== "language_selection" &&
           String(after?.flat_number ?? "") === String(beforeFlat ?? ""),
         `state=${conv?.state} flatBefore=${beforeFlat} flatAfter=${after?.flat_number}`,
@@ -1701,7 +1713,7 @@ async function run() {
       conv = await getConversation(testMobile);
       log(
         "HUM-19. Rate-card haan accepts",
-        conv?.state === "worker_assignment" && conv?.state !== "language_selection",
+        conv?.state === "completed" && conv?.state !== "language_selection",
         `state=${conv?.state}`,
       );
     } else {
@@ -1723,7 +1735,7 @@ async function run() {
       conv = await getConversation(testMobile);
       log(
         "HUM-20. Rate-card करा accepts without language reset",
-        conv?.state === "worker_assignment" && conv?.state !== "language_selection",
+        conv?.state === "completed" && conv?.state !== "language_selection",
         `state=${conv?.state}`,
       );
     } else {
@@ -1896,8 +1908,8 @@ async function run() {
       const after = await getCustomer(testMobile);
       log(
         "TEST 6. Rate-card 1 accepts, repeated 1 does not become flat or language",
-        conv?.state === "worker_assignment" &&
-          afterRepeat?.state === "worker_assignment" &&
+        conv?.state === "completed" &&
+          afterRepeat?.state === "completed" &&
           afterRepeat?.state !== "language_selection" &&
           afterRepeat?.state !== "address_collection" &&
           String(after?.flat_number ?? "") === String(before?.flat_number ?? ""),

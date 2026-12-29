@@ -1,14 +1,14 @@
 import type { CustomerPreferredLanguage } from "@/lib/customers/types";
 
-export const HOMIGO_WELCOME = `Welcome to Homigo.
-Home services, in one message.`;
+export const HOMIGO_WELCOME = `Welcome to Homigo! 👋
 
-export const LANGUAGE_SELECTION_PROMPT = `Please select your language:
+Your trusted home service partner.`;
+
+export const LANGUAGE_SELECTION_PROMPT = `Please select your preferred language:
+
 1. मराठी
 2. हिंदी
-3. English
-
-Reply with 1, 2 or 3.`;
+3. English`;
 
 /** First onboarding reply: Homigo welcome + language menu. */
 export const ONBOARDING_WELCOME_WITH_LANGUAGE = `${HOMIGO_WELCOME}
@@ -34,9 +34,9 @@ export const LANGUAGE_CONFIRMATION: Record<
 };
 
 export const RETURNING_GREETING: Record<CustomerPreferredLanguage, string> = {
-  en: "Hello. Welcome back to Homigo.",
-  mr: "नमस्कार. Homigo मध्ये परत स्वागत आहे.",
-  hi: "नमस्ते. Homigo में वापस स्वागत है।",
+  en: "Welcome Back to Homigo! 👋",
+  mr: "Homigo मध्ये पुन्हा स्वागत आहे! 👋",
+  hi: "Homigo में वापस स्वागत है! 👋",
 };
 
 export const READY_ACKNOWLEDGMENT: Record<CustomerPreferredLanguage, string> = {
@@ -46,7 +46,7 @@ export const READY_ACKNOWLEDGMENT: Record<CustomerPreferredLanguage, string> = {
 };
 
 export const UNSUPPORTED_MESSAGE_TYPE =
-  "Sorry, I can only read text messages right now. Please type your message.";
+  "Sorry, I can only read text messages right now. Please type your message.\n\nसध्या फक्त मजकूर संदेश वाचता येतात. कृपया लिहून पाठवा.\n\nअभी केवल लिखा हुआ संदेश पढ़ सकता हूँ। कृपया टाइप करके भेजें।";
 
 export const INVALID_LANGUAGE_SELECTION = `Please select a language:
 1 — मराठी

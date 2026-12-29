@@ -358,17 +358,17 @@ function runUnitBoundaryTests() {
   const nowMs = base.getTime() + INACTIVITY_MS;
 
   log(
-    "Unit: 23h59m is NOT expired",
+    "Unit: 29 minutes is NOT expired",
     !isConversationInactiveExpired(new Date(base.getTime() + INACTIVITY_MS - 60_000), nowMs),
   );
 
   log(
-    "Unit: exactly 24h is NOT expired (<= boundary)",
-    !isConversationInactiveExpired(new Date(base.getTime()), nowMs),
+    "Unit: exactly 30 minutes IS expired",
+    isConversationInactiveExpired(new Date(base.getTime()), nowMs),
   );
 
   log(
-    "Unit: 24h + 1ms IS expired",
+    "Unit: 30 minutes + 1ms IS expired",
     isConversationInactiveExpired(new Date(base.getTime() - 1), nowMs),
   );
 
@@ -405,9 +405,9 @@ function runUnitBoundaryTests() {
   );
 
   log(
-    "Unit: computeExpiresAt is last activity + 24h",
+    "Unit: computeExpiresAt is last activity + 30 minutes",
     computeExpiresAt(new Date("2026-01-01T00:00:00.000Z")).toISOString() ===
-      "2026-01-02T00:00:00.000Z",
+      "2026-01-01T00:30:00.000Z",
   );
 
   log(
@@ -541,7 +541,7 @@ async function runIntegrationTests() {
     log(
       "D. Stale service selection not reused after reset",
       conv?.state === "service_selection" &&
-        conv?.context?.phase === "ready" &&
+        conv?.context?.phase === "nav_menu" &&
         !conv?.context?.service_id,
       `state=${conv?.state} service_id=${conv?.context?.service_id ?? "none"}`,
     );

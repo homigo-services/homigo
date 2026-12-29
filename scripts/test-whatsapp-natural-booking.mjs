@@ -484,10 +484,10 @@ async function run() {
   );
 
   log(
-    "R1. online/UPI/cash phrases select a method",
-    parsePaymentModeSelection("Online payment karaycha ahe") === "upi" &&
-      parsePaymentModeSelection("Pay online") === "upi" &&
-      parsePaymentModeSelection("Google Pay") === "upi" &&
+    "R1. cash phrases select cash and UPI stays closed in the pilot",
+    parsePaymentModeSelection("Online payment karaycha ahe") === null &&
+      parsePaymentModeSelection("Pay online") === null &&
+      parsePaymentModeSelection("Google Pay") === null &&
       parsePaymentModeSelection("Cash ne dein") === "cash",
   );
   log(

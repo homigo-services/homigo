@@ -151,13 +151,14 @@ export default function BookingsPage() {
               <option value="pending">pending</option>
               <option value="paid">paid</option>
               <option value="failed">failed</option>
+              <option value="completed">completed</option>
             </select>
           </div>
         </div>
 
         {loading ? (
           <p className="mt-8 text-center text-slate-500">Loading bookings…</p>
-        ) : filtered.length === 0 ? (
+        ) : error ? null : filtered.length === 0 ? (
           <p className="mt-8 text-center text-slate-500">No bookings found.</p>
         ) : (
           <div className="mt-8 hidden overflow-x-auto lg:block">

@@ -1,7 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { isCashOnlyPilotEnabled } from "@/lib/env/runtime";
 import { resolveCustomerNotificationLang } from "@/lib/customers/language";
-import { customerBookingConfirmedSms } from "@/lib/customers/messages";
 import { notifyCustomerWhatsAppAndSms } from "@/lib/customers/notify";
 import type { CustomerPreferredLanguage } from "@/lib/customers/types";
 import { sendWhatsAppText } from "./client";
@@ -14,7 +13,6 @@ import { isGreeting } from "./parser";
 import { formatDisplayDate, formatCustomerTimeSlotLabel } from "./slots";
 import {
   HOMIGO_CASH_PAYMENT_AMOUNT,
-  HOMIGO_UPI_DISCOUNT,
   HOMIGO_UPI_PAYMENT_AMOUNT,
 } from "./homigo-services";
 import type { WhatsappConversation } from "./types";
@@ -47,18 +45,12 @@ function normalizePaymentMode(
 }
 
 function formatConfirmationAmount(
-  lang: CustomerPreferredLanguage,
-  paymentMode: "cash" | "upi" | null,
+  _lang: CustomerPreferredLanguage,
+  _paymentMode: "cash" | "upi" | null,
+  finalAmount: number,
 ): string {
-  if (paymentMode === "upi") {
-    const discountTemplates = {
-      en: `(₹${HOMIGO_UPI_DISCOUNT} discount)`,
-      mr: `(₹${HOMIGO_UPI_DISCOUNT} सवलत)`,
-      hi: `(₹${HOMIGO_UPI_DISCOUNT} की छूट)`,
-    };
-    return `₹${HOMIGO_UPI_PAYMENT_AMOUNT} ${discountTemplates[lang]}`;
-  }
-  return `₹${HOMIGO_CASH_PAYMENT_AMOUNT}`;
+  const amount = Number(finalAmount) > 0 ? Number(finalAmount) : HOMIGO_CASH_PAYMENT_AMOUNT;
+  return `₹${amount}`;
 }
 
 function bookingRefFromId(bookingId: string): string {
@@ -94,14 +86,14 @@ export function bookingConfirmationMessage(
     input.paymentMode ?? null,
     input.finalAmount,
   );
-  const amountLabel = formatConfirmationAmount(lang, paymentMode);
+  const amountLabel = formatConfirmationAmount(lang, paymentMode, input.finalAmount);
   const timeLabel = formatCustomerTimeSlotLabel(input.timeSlot, lang);
   const areaLine = input.workerArea ? `\n📍 ${input.workerArea}` : "";
 
   const templates = {
-    en: `✅ Booking confirmed!
+    en: `✅ Booking Accepted!
 
-📋 Ref: ${input.bookingRef}
+🆔 Booking ID: ${input.bookingRef}
 👷 ${input.workerName}${areaLine}
 🔧 ${input.serviceType}
 📅 ${dateLabel}
@@ -109,9 +101,9 @@ export function bookingConfirmationMessage(
 💰 ${amountLabel}
 
 Homigo's worker will contact you shortly.`,
-    mr: `✅ बुकिंगची पुष्टी झाली!
+    mr: `✅ बुकिंग स्वीकारली!
 
-📋 Ref: ${input.bookingRef}
+🆔 बुकिंग क्रमांक: ${input.bookingRef}
 👷 ${input.workerName}${areaLine}
 🔧 ${input.serviceType}
 📅 ${dateLabel}
@@ -119,9 +111,9 @@ Homigo's worker will contact you shortly.`,
 💰 ${amountLabel}
 
 Homigo चे कर्मचारी लवकरच तुमच्याशी संपर्क करतील.`,
-    hi: `✅ बुकिंग की पुष्टि हो गई!
+    hi: `✅ बुकिंग स्वीकार हुई!
 
-📋 Ref: ${input.bookingRef}
+🆔 बुकिंग नंबर: ${input.bookingRef}
 👷 ${input.workerName}${areaLine}
 🔧 ${input.serviceType}
 📅 ${dateLabel}
@@ -144,23 +136,23 @@ export function bookingConfirmedStatusReply(
     input.paymentMode ?? null,
     input.finalAmount,
   );
-  const amountLabel = formatConfirmationAmount(lang, paymentMode);
+  const amountLabel = formatConfirmationAmount(lang, paymentMode, input.finalAmount);
   const timeLabel = formatCustomerTimeSlotLabel(input.timeSlot, lang);
 
   const templates = {
-    en: `Your booking ${input.bookingRef} is confirmed.
+    en: `Booking ID ${input.bookingRef} is accepted.
 
 👷 ${input.workerName}
 🔧 ${input.serviceType} · ${dateLabel} · ${timeLabel}
 💰 ${amountLabel}
 
 We will notify you before the next steps.`,
-    mr: `तुमची booking ${input.bookingRef} confirm आहे.
+    mr: `तुमचा बुकिंग क्रमांक ${input.bookingRef} स्वीकारला आहे.
 
 👷 ${input.workerName}
 🔧 ${input.serviceType} · ${dateLabel} · ${timeLabel}
 💰 ${amountLabel}`,
-    hi: `आपकी booking ${input.bookingRef} confirm है.
+    hi: `आपका बुकिंग नंबर ${input.bookingRef} स्वीकार हुआ है।
 
 👷 ${input.workerName}
 🔧 ${input.serviceType} · ${dateLabel} · ${timeLabel}
@@ -308,18 +300,6 @@ export async function finalizeBookingAfterWorkerAccept(
 
   const lang = resolveCustomerNotificationLang(customer?.preferred_language);
   const body = bookingConfirmationMessage(lang, loaded.details);
-  const amountLabel = formatConfirmationAmount(
-    lang,
-    resolveConfirmationPaymentMode(loaded.details.paymentMode ?? null, loaded.details.finalAmount),
-  );
-  const smsBody = customerBookingConfirmedSms(lang, {
-    bookingRef: loaded.details.bookingRef,
-    serviceType: loaded.details.serviceType,
-    serviceDate: formatDisplayDate(loaded.details.serviceDate, lang),
-    timeSlot: formatCustomerTimeSlotLabel(loaded.details.timeSlot, lang),
-    amountLabel,
-  });
-
   const notify = await notifyCustomerWhatsAppAndSms(supabase, {
     bookingId: input.bookingId,
     customerId: customer?.id ?? sr.customer_id,
@@ -327,7 +307,13 @@ export async function finalizeBookingAfterWorkerAccept(
     customerMobile: mobile,
     notificationType: "customer_booking_confirmed",
     whatsappBody: body,
-    smsBody,
+    sms: {
+      kind: "booking_confirmed",
+      ref: loaded.details.bookingRef,
+      service: loaded.details.serviceType,
+      date: formatDisplayDate(loaded.details.serviceDate, lang),
+      slot: formatCustomerTimeSlotLabel(loaded.details.timeSlot, lang),
+    },
   });
 
   if (notify.whatsapp.skipped && notify.sms.skipped) {
@@ -342,7 +328,7 @@ export async function finalizeBookingAfterWorkerAccept(
     return { ok: true, notified: false, alreadyConfirmed: true };
   }
 
-  if (notify.whatsapp.failed && !notify.whatsapp.skipped) {
+  if (notify.whatsapp.failed && !notify.whatsapp.skipped && !notify.sms.notified) {
     return {
       ok: false,
       notified: false,

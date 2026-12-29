@@ -1,17 +1,6 @@
-import { supabase } from "@/lib/supabase";
 import { mapWorkerError } from "./errors";
-import { documentUrlsFromImportInput } from "./documents";
 import { dedupeServices } from "./helpers";
-import { buildWorkerInsertFields } from "./import-fields";
 import { validateImportWorkerInput } from "./import-validation";
-import {
-  fetchWorkerByIdWithRelations,
-  fetchWorkersWithRelations,
-  importWorkerWithServices,
-  softDeleteWorker,
-  syncWorkerServices,
-} from "./queries";
-import { syncWorkerDocuments } from "./documents";
 import type {
   ImportWorkerInput,
   ImportWorkerResult,
@@ -24,11 +13,19 @@ export async function getWorkersClient(): Promise<{
   data: Worker[] | null;
   error: string | null;
 }> {
-  const result = await fetchWorkersWithRelations(supabase);
-  return {
-    data: result.data,
-    error: result.error ? mapWorkerError(result.error) : null,
+  const response = await fetch("/api/workers", { cache: "no-store", credentials: "include" });
+  const json = (await response.json().catch(() => ({}))) as {
+    success?: boolean;
+    message?: string;
+    workers?: Worker[];
   };
+  if (!response.ok || !json.success) {
+    return {
+      data: null,
+      error: mapWorkerError(json.message ?? "Could not load workers"),
+    };
+  }
+  return { data: json.workers ?? [], error: null };
 }
 
 export async function getWorkerClient(id: string): Promise<{
@@ -36,11 +33,30 @@ export async function getWorkerClient(id: string): Promise<{
   error: string | null;
   notFound: boolean;
 }> {
-  const result = await fetchWorkerByIdWithRelations(supabase, id);
-  return {
-    ...result,
-    error: result.error ? mapWorkerError(result.error) : null,
+  const response = await fetch(`/api/workers/${id}`, {
+    cache: "no-store",
+    credentials: "include",
+  });
+  const json = (await response.json().catch(() => ({}))) as {
+    success?: boolean;
+    message?: string;
+    worker?: Worker;
   };
+  if (response.status === 404) {
+    return {
+      data: null,
+      error: mapWorkerError(json.message ?? "Worker not found"),
+      notFound: true,
+    };
+  }
+  if (!response.ok || !json.success || !json.worker) {
+    return {
+      data: null,
+      error: mapWorkerError(json.message ?? "Could not load worker"),
+      notFound: false,
+    };
+  }
+  return { data: json.worker, error: null, notFound: false };
 }
 
 export async function patchWorkerClient(
@@ -123,6 +139,25 @@ export async function archiveWorkerClient(
   return { error: null };
 }
 
+export async function fetchAdminServiceCatalog(): Promise<{
+  data: { id: string; name: string }[];
+  error: string | null;
+}> {
+  const response = await fetch("/api/services", { cache: "no-store", credentials: "include" });
+  const json = (await response.json().catch(() => ({}))) as {
+    success?: boolean;
+    message?: string;
+    services?: { id: string; name: string }[];
+  };
+  if (!response.ok || !json.success) {
+    return {
+      data: [],
+      error: mapWorkerError(json.message ?? "Could not load services"),
+    };
+  }
+  return { data: json.services ?? [], error: null };
+}
+
 export async function importWorkerClient(
   input: ImportWorkerInput,
 ): Promise<{ result: ImportWorkerResult | null; error: string | null }> {
@@ -169,26 +204,4 @@ export async function importWorkerClient(
     },
     error: null,
   };
-}
-
-/** Legacy direct Supabase import — kept for scripts/tests. */
-export async function importWorkerDirect(
-  input: ImportWorkerInput,
-): Promise<{ workerId: string | null; error: string | null }> {
-  const validation = validateImportWorkerInput(input);
-  if (!validation.ok) {
-    return { workerId: null, error: validation.message };
-  }
-
-  const workerFields = buildWorkerInsertFields(input);
-  const documents = documentUrlsFromImportInput(input);
-
-  const { workerId, error } = await importWorkerWithServices(
-    supabase,
-    workerFields,
-    dedupeServices(input.services),
-    documents,
-  );
-
-  return { workerId, error: error ? mapWorkerError(error) : null };
 }

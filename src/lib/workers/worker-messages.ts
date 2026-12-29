@@ -100,7 +100,7 @@ export function workerOfferExpiredMessage(lang: "mr" | "hi" | "en"): string {
 }
 
 export const WORKER_NOT_FOUND_CUSTOMER: Record<"mr" | "hi" | "en", string> = {
-  mr: "No suitable Homigo professional is currently available for your selected slot. We will help you with the next available option.",
-  hi: "No suitable Homigo professional is currently available for your selected slot. We will help you with the next available option.",
-  en: "No suitable Homigo professional is currently available for your selected slot. We will help you with the next available option.",
+  mr: "या वेळेसाठी सध्या कामगार उपलब्ध नाही. दुसरी वेळ निवडा किंवा थोड्या वेळाने पुन्हा प्रयत्न करा.",
+  hi: "इस समय के लिए अभी कर्मचारी उपलब्ध नहीं है। दूसरा समय चुनें या थोड़ी देर बाद फिर कोशिश करें।",
+  en: "No Homigo professional is available for this time. Choose another time or try again shortly.",
 };
